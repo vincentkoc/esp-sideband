@@ -29,3 +29,9 @@ test: test-host test-firmware
 usb-helper:
 	mkdir -p build
 	$(CC) -std=c11 -Wall -Wextra -Werror -framework CoreFoundation -framework IOKit host/usb_identity.c -o build/usb-identity
+
+.PHONY: firmware-lora
+firmware-lora:
+	cd firmware && $(CARGO) build --locked --release --target $(MCU) --features sx1262
+	mkdir -p build/firmware
+	cp $(CARGO_TARGET_DIR)/$(MCU)/release/wavedeck build/firmware/wavedeck-sx1262-rx.elf

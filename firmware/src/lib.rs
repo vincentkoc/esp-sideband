@@ -44,6 +44,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rejects_transmission_and_runtime_pin_overrides() {
+        for text in [b"LORA TX\n".as_slice(), b"LORA RX NSS=D8\n", b"SPI RAW\n"] {
+            let mut line = Line::default();
+            assert_eq!(
+                text.iter().filter_map(|&b| line.push(b)).last(),
+                Some(Command::Invalid)
+            );
+        }
+    }
+
+    #[test]
     fn delimits_commands_and_discards_the_whole_invalid_line() {
         let mut line = Line::default();
         let mut input =
@@ -63,3 +74,6 @@ mod tests {
         assert_eq!(input.next(), None);
     }
 }
+
+#[cfg(any(feature = "sx1262", test))]
+pub mod lora;

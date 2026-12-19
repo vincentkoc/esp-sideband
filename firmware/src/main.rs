@@ -13,6 +13,9 @@ use usb_device::prelude::*;
 use usbd_serial::SerialPort;
 use wavedeck::{Command, Line};
 
+#[cfg(feature = "sx1262")]
+mod sx1262_board;
+
 #[entry]
 fn main() -> ! {
     let board = pac::Peripherals::take().unwrap();
@@ -26,6 +29,12 @@ fn main() -> ! {
         .device_class(usbd_serial::USB_CLASS_CDC)
         .build();
 
+    #[cfg(feature = "sx1262")]
+    let mut radio = {
+        let core = cortex_m::Peripherals::take().unwrap();
+        let delay = cortex_m::delay::Delay::new(core.SYST, 64_000_000);
+        sx1262_board::Radio::new(board.P0, board.P1, board.SPIM2, delay)
+    };
     let mut line = Line::default();
     let mut pending: &[u8] = &[];
     loop {
@@ -45,8 +54,25 @@ fn main() -> ! {
         if let Ok(1) = serial.read(&mut byte) {
             if let Some(command) = line.push(byte[0]) {
                 pending = match command {
+                    #[cfg(feature = "sx1262")]
+                    Command::Caps => b"WD/1 USB LORA=SX1262_RX RF=IDLE\n",
+                    #[cfg(not(feature = "sx1262"))]
                     Command::Caps => b"WD/1 USB LORA=NONE RF=IDLE\n",
                     Command::Ping => b"WD/1 PONG\n",
+                    #[cfg(feature = "sx1262")]
+                    Command::ReceiveLabPacket => {
+                        use wavedeck::lora::{receive, Outcome};
+                        match receive(&mut radio, || {
+                            usb.poll(&mut [&mut serial]);
+                            usb.state() == UsbDeviceState::Configured && serial.dtr()
+                        }) {
+                            Ok(Outcome::Match) => b"WD/1 LAB MATCH\n",
+                            Ok(Outcome::Miss) => b"WD/1 LAB MISS\n",
+                            Ok(Outcome::Timeout) => b"WD/1 LAB TIMEOUT\n",
+                            Err(_) => b"WD/1 ERR RADIO\n",
+                        }
+                    }
+                    #[cfg(not(feature = "sx1262"))]
                     Command::ReceiveLabPacket => b"WD/1 ERR NO_RADIO\n",
                     Command::Invalid => b"WD/1 ERR COMMAND\n",
                 };
