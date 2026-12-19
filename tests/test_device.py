@@ -62,12 +62,12 @@ class Selection(unittest.TestCase):
                 run.return_value = CompletedProcess([], code, out, err)
                 with self.assertRaises(ValueError):
                     device.check_holders(self.binding)
-            ours = f"p{os.getpid()}\n".encode()
+            ours = f"p{os.getpid()}\nf42\n".encode()
             run.return_value = CompletedProcess([], 0, ours, b"")
-            device.check_holders(self.binding, opened=True)
+            device.check_holders(self.binding, opened_fd=42)
             run.return_value = CompletedProcess([], 0, ours + b"p5\n", b"")
             with self.assertRaises(ValueError):
-                device.check_holders(self.binding, opened=True)
+                device.check_holders(self.binding, opened_fd=42)
 
     def test_no_open_on_failed_preflight_or_selection_only(self):
         with patch.object(device, "preflight") as preflight, patch.object(os, "open") as opened:
@@ -171,3 +171,26 @@ class Selection(unittest.TestCase):
                     thread.join(2)
                     os.close(master)
                     os.close(slave)
+
+    @unittest.skipUnless(device.sys.platform == "darwin", "macOS lsof")
+    def test_real_holder_parser_on_owned_pty(self):
+        import pty
+        master, slave = pty.openpty()
+        other_master, other_slave = pty.openpty()
+        try:
+            # Keep a second fixture node present with no open slave descriptor.
+            fixture = device.Binding(os.ttyname(slave), os.ttyname(other_slave), self.binding.location)
+            os.close(other_slave)
+            with self.assertRaises(ValueError):
+                device.check_holders(fixture)
+            device.check_holders(fixture, opened_fd=slave)
+            second = os.dup(slave)
+            try:
+                with self.assertRaises(ValueError):
+                    device.check_holders(fixture, opened_fd=slave)
+            finally:
+                os.close(second)
+        finally:
+            os.close(other_master)
+            os.close(slave)
+            os.close(master)

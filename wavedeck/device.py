@@ -76,14 +76,17 @@ def nodes(binding):
     return tuple(identity)
 
 
-def check_holders(binding, opened=False):
-    result = run_checked(["/usr/sbin/lsof", "-nP", "-Fp", "--", binding.port, binding.tty])
+def check_holders(binding, opened_fd=None):
+    result = run_checked(["/usr/sbin/lsof", "-nP", "-Fpf", "--", binding.port, binding.tty])
     if result.stderr:
         raise ValueError("cannot establish serial alias ownership")
-    if not opened and result.returncode == 1 and not result.stdout:
+    if opened_fd is None and result.returncode == 1 and not result.stdout:
         return
-    if opened and result.returncode == 0 and result.stdout.splitlines() == [f"p{os.getpid()}".encode()]:
-        return
+    # Darwin lsof returns 1 when one of the two selected names has no holder.
+    if opened_fd is not None and result.returncode in (0, 1):
+        ours = [f"p{os.getpid()}".encode(), f"f{opened_fd}".encode()]
+        if result.stdout.splitlines() == ours:
+            return
     raise ValueError("serial alias is busy or ownership is uncertain")
 
 
@@ -137,7 +140,7 @@ def device_command(binding, action):
         if (registry(binding) != key or nodes(binding) != identities
                 or identities[0] != (info.st_dev, info.st_ino, info.st_rdev)):
             raise ValueError("serial device changed during selection")
-        check_holders(binding, opened=True)
+        check_holders(binding, opened_fd=fd)
         attrs = termios.tcgetattr(fd)
         tty.cfmakeraw(attrs)
         attrs[4:6] = [termios.B115200, termios.B115200]
