@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import cap20, sdr
+from . import adsb, cap20, sdr
 
 
 def write_new(path, payload):
@@ -23,6 +23,13 @@ def main(argv=None):
     replay.add_argument("--rate", type=float, required=True, metavar="HZ")
     replay.add_argument("--fft", type=int, default=256)
     replay.add_argument("--output", type=Path, required=True, metavar="PNG")
+    vector = commands.add_parser("adsb-frame", help="verify an offline Mode S DF17 hex vector")
+    vector.add_argument("hex")
+    fixture = commands.add_parser("adsb-demo", help="write synthetic 2 MS/s CAP20 Mode S IQ")
+    fixture.add_argument("output", type=Path)
+    iq = commands.add_parser("adsb-iq", help="decode sample-aligned 2 MS/s offline IQ")
+    iq.add_argument("input", type=Path)
+    iq.add_argument("--format", choices=("cap20", "cu8"), default="cap20")
     args = parser.parse_args(argv)
     try:
         if args.action == "tone":
@@ -30,6 +37,15 @@ def main(argv=None):
             result = {"samples": 4096, "format": "CAP20"}
         elif args.action == "spectrum":
             result = sdr.render(cap20.read_burst(args.input, args.framed), args.rate, args.fft, args.output)
+        elif args.action == "adsb-frame":
+            result = adsb.inspect_frame(bytes.fromhex(args.hex))
+        elif args.action == "adsb-demo":
+            samples = adsb.lab_iq()
+            write_new(args.output, cap20.encode(samples))
+            result = {"samples": len(samples), "rate_hz": 2000000, "format": "CAP20"}
+        elif args.action == "adsb-iq":
+            reader = adsb.read_cu8 if args.format == "cu8" else cap20.read_burst
+            result = {"frames": adsb.decode_iq(reader(args.input))}
         print(json.dumps(result))
     except (OSError, ValueError) as exc:
         parser.exit(2, f"wavedeck: {exc}\n")
