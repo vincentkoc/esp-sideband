@@ -5,7 +5,7 @@ export CARGO_TARGET_DIR := $(CURDIR)/build/target
 export MPLCONFIGDIR := $(CURDIR)/build/matplotlib
 RUST_VERSION := 1.90.0
 MCU := thumbv7em-none-eabihf
-IMAGE := $(CARGO_TARGET_DIR)/$(MCU)/release/wavedeck
+IMAGE = $(CARGO_TARGET_DIR)/$(MCU)/release/wavedeck
 CARGO := cargo +$(RUST_VERSION)
 PYTHON ?= .venv/bin/python
 
@@ -13,6 +13,7 @@ PYTHON ?= .venv/bin/python
 toolchain:
 	rustup toolchain install $(RUST_VERSION) --profile minimal --target $(MCU) --no-self-update
 
+firmware: export CARGO_TARGET_DIR := $(CARGO_TARGET_DIR)/usb
 firmware:
 	cd firmware && $(CARGO) build --locked --release --target $(MCU)
 	python3 tools/check_image.py $(IMAGE)
@@ -33,6 +34,7 @@ usb-helper:
 	$(CC) -std=c11 -Wall -Wextra -Werror -framework CoreFoundation -framework IOKit host/usb_identity.c -o build/usb-identity
 
 .PHONY: firmware-lora
+firmware-lora: export CARGO_TARGET_DIR := $(CARGO_TARGET_DIR)/sx1262
 firmware-lora:
 	cd firmware && $(CARGO) build --locked --release --target $(MCU) --features sx1262
 	python3 tools/check_image.py $(IMAGE)
