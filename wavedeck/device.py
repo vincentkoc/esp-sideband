@@ -60,10 +60,10 @@ def registry(binding):
     result = run_checked([ROOT / "build/usb-identity", binding.port, binding.tty])
     fields = result.stdout.split()
     expected = [field.encode() for field in (*USB_IDS, binding.location)]
-    if (result.returncode or result.stderr or len(fields) != 4 or fields[:3] != expected
-            or not fields[3].isdigit()):
+    if (result.returncode or result.stderr or len(fields) != 5 or fields[:3] != expected
+            or not fields[3].isdigit() or fields[4] not in (b"0", b"1")):
         raise ValueError("USB registry identity or location mismatch")
-    return fields[3]
+    return fields[3], fields[4] == b"1"
 
 
 def nodes(binding):
@@ -126,6 +126,8 @@ def device_command(binding, action):
     key, identities = preflight(binding)
     if action == "select":
         return {"selected": "xiao-nrf52840-sense", "transport": "usb", "opened": False}
+    if not key[1]:
+        raise ValueError("bound board is not running WaveDeck USB firmware")
     if action not in ("caps", "lora-rx"):
         raise ValueError("unknown device action")
     fd = os.open(binding.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -154,5 +156,7 @@ def device_command(binding, action):
         if response not in results:
             raise ValueError("external radio unavailable or invalid response")
         return {"lab_packet": results[response]}
+    except termios.error as exc:
+        raise ValueError("serial configuration failed") from exc
     finally:
         os.close(fd)

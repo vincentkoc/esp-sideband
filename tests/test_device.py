@@ -41,10 +41,10 @@ class Selection(unittest.TestCase):
                     device.Binding.load(self.path, self.port)
 
     def test_identity(self):
-        good = b"2886 8045 0xabc00000 789\n"
+        good = b"2886 8045 0xabc00000 789 1\n"
         with patch.object(device, "run_checked") as run:
             run.return_value = CompletedProcess([], 0, good, b"")
-            self.assertEqual(device.registry(self.binding), b"789")
+            self.assertEqual(device.registry(self.binding), (b"789", True))
             self.assertEqual(run.call_args.args[0][1:], [self.port, self.binding.tty])
             for bad in (b"", good + good, good.replace(b"abc", b"abd"),
                         good.replace(b"8045", b"0045"), good.replace(b"2886", b"1234")):
@@ -75,8 +75,10 @@ class Selection(unittest.TestCase):
             with self.assertRaises(ValueError):
                 device.device_command(self.binding, "caps")
             preflight.side_effect = None
-            preflight.return_value = (b"123", ())
+            preflight.return_value = ((b"123", False), ())
             self.assertFalse(device.device_command(self.binding, "select")["opened"])
+            with self.assertRaisesRegex(ValueError, "firmware"):
+                device.device_command(self.binding, "caps")
             opened.assert_not_called()
 
     @patch("wavedeck.device.check_holders")
@@ -84,7 +86,7 @@ class Selection(unittest.TestCase):
     @patch("wavedeck.device.registry")
     def test_replacement_aborts_before_serial_data(self, registry, nodes, holders):
         import fcntl
-        registry.side_effect = [b"1", b"2"]
+        registry.side_effect = [(b"1", True), (b"2", True)]
         nodes.return_value = ((1, 2, 3), (4, 5, 6))
         with patch.object(device.sys, "platform", "darwin"), patch.object(os, "open", return_value=4), \
                 patch.object(os, "fstat"), patch.object(os, "close") as close, \
@@ -102,7 +104,10 @@ class Selection(unittest.TestCase):
                     def serve():
                         buf = b""
                         while not buf.endswith(b"\n"):
-                            buf += peer.recv(16)
+                            chunk = peer.recv(16)
+                            if not chunk:
+                                return
+                            buf += chunk
                         if buf == b"PING\n":
                             peer.sendall(response)
                         peer.shutdown(socket.SHUT_WR)
@@ -116,3 +121,53 @@ class Selection(unittest.TestCase):
                                 device.exchange(client.fileno(), b"PING")
                     finally:
                         worker.join(3)
+
+    def test_negotiation_over_owned_pty(self):
+        # Actual raw tty setup and byte exchange, with synthetic registry/ownership.
+        import fcntl
+        import pty
+        import termios
+        for action, caps, expected in (
+            ("caps", b"WD/1 USB LORA=NONE RF=IDLE", "none"),
+            ("lora-rx", b"WD/1 USB LORA=SX1262_RX RF=IDLE", "match"),
+            ("lora-rx", b"WD/1 USB LORA=NONE RF=IDLE", None),
+            ("caps", b"UNKNOWN", None),
+        ):
+            with self.subTest(action=action, caps=caps):
+                master, slave = pty.openpty()
+                info = os.fstat(slave)
+                ids = ((info.st_dev, info.st_ino, info.st_rdev), ())
+                key = (b"321", True)
+                requests = []
+                def serve():
+                    from select import select
+                    for reply in (caps, b"WD/1 LAB MATCH"):
+                        if not select([master], [], [], 1)[0]:
+                            return
+                        cmd = os.read(master, 64)
+                        requests.append(cmd)
+                        os.write(master, reply + b"\n")
+                        if action == "caps" or expected is None:
+                            return
+                thread = threading.Thread(target=serve)
+                thread.start()
+                try:
+                    with patch.object(device, "preflight", return_value=(key, ids)), \
+                            patch.object(device, "registry", return_value=key), \
+                            patch.object(device, "nodes", return_value=ids), \
+                            patch.object(device, "check_holders"), \
+                            patch.object(os, "open", return_value=os.dup(slave)), \
+                            patch.object(fcntl, "ioctl") as ioctl:
+                        if expected is None:
+                            with self.assertRaises(ValueError):
+                                device.device_command(self.binding, action)
+                        else:
+                            result = device.device_command(self.binding, action)
+                            field = "lora_profile" if action == "caps" else "lab_packet"
+                            self.assertEqual(result[field], expected)
+                        self.assertEqual(ioctl.call_args_list[0].args[1], termios.TIOCEXCL)
+                    self.assertEqual(requests, [b"CAPS?\n", b"LORA RX\n"] if expected == "match" else [b"CAPS?\n"])
+                finally:
+                    thread.join(2)
+                    os.close(master)
+                    os.close(slave)
