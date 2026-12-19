@@ -1,0 +1,26 @@
+# All downloaded build inputs stay in this checkout.
+export RUSTUP_HOME := $(CURDIR)/.local/rustup
+export CARGO_HOME := $(CURDIR)/.local/cargo
+export CARGO_TARGET_DIR := $(CURDIR)/build/target
+export MPLCONFIGDIR := $(CURDIR)/build/matplotlib
+RUST_VERSION := 1.90.0
+MCU := thumbv7em-none-eabihf
+CARGO := cargo +$(RUST_VERSION)
+PYTHON ?= .venv/bin/python
+
+.PHONY: toolchain firmware test-firmware test-host test
+toolchain:
+	rustup toolchain install $(RUST_VERSION) --profile minimal --target $(MCU) --no-self-update
+
+firmware:
+	cd firmware && $(CARGO) build --locked --release --target $(MCU)
+	mkdir -p build/firmware
+	cp $(CARGO_TARGET_DIR)/$(MCU)/release/wavedeck build/firmware/wavedeck-usb.elf
+
+test-firmware:
+	cd firmware && $(CARGO) test --locked --lib
+
+test-host:
+	$(PYTHON) -m unittest discover -s tests
+
+test: test-host test-firmware
