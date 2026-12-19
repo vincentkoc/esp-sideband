@@ -5,6 +5,7 @@ export CARGO_TARGET_DIR := $(CURDIR)/build/target
 export MPLCONFIGDIR := $(CURDIR)/build/matplotlib
 RUST_VERSION := 1.90.0
 MCU := thumbv7em-none-eabihf
+IMAGE := $(CARGO_TARGET_DIR)/$(MCU)/release/wavedeck
 CARGO := cargo +$(RUST_VERSION)
 PYTHON ?= .venv/bin/python
 
@@ -14,8 +15,9 @@ toolchain:
 
 firmware:
 	cd firmware && $(CARGO) build --locked --release --target $(MCU)
+	python3 tools/check_image.py $(IMAGE)
 	mkdir -p build/firmware
-	cp $(CARGO_TARGET_DIR)/$(MCU)/release/wavedeck build/firmware/wavedeck-usb.elf
+	cp $(IMAGE) build/firmware/wavedeck-usb.elf
 
 test-firmware:
 	cd firmware && $(CARGO) test --locked --lib
@@ -33,5 +35,6 @@ usb-helper:
 .PHONY: firmware-lora
 firmware-lora:
 	cd firmware && $(CARGO) build --locked --release --target $(MCU) --features sx1262
+	python3 tools/check_image.py $(IMAGE)
 	mkdir -p build/firmware
-	cp $(CARGO_TARGET_DIR)/$(MCU)/release/wavedeck build/firmware/wavedeck-sx1262-rx.elf
+	cp $(IMAGE) build/firmware/wavedeck-sx1262-rx.elf
