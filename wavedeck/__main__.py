@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from . import adsb, cap20, sdr
+from . import adsb, cap20, device, sdr
 
 
 def write_new(path, payload):
@@ -30,6 +30,11 @@ def main(argv=None):
     iq = commands.add_parser("adsb-iq", help="decode sample-aligned 2 MS/s offline IQ")
     iq.add_argument("input", type=Path)
     iq.add_argument("--format", choices=("cap20", "cu8"), default="cap20")
+    commands.add_parser("capabilities", help="list offline modes and supported transports")
+    bound = commands.add_parser("device", help="use exactly one explicitly bound macOS port")
+    bound.add_argument("operation", choices=("select", "caps", "lora-rx"))
+    bound.add_argument("--binding", required=True, type=Path)
+    bound.add_argument("--port", required=True)
     args = parser.parse_args(argv)
     try:
         if args.action == "tone":
@@ -46,6 +51,13 @@ def main(argv=None):
         elif args.action == "adsb-iq":
             reader = adsb.read_cu8 if args.format == "cu8" else cap20.read_burst
             result = {"frames": adsb.decode_iq(reader(args.input))}
+        elif args.action == "capabilities":
+            result = {"offline": ["cap20-spectrum", "waterfall", "df17-crc", "df17-iq"],
+                      "board": "xiao-nrf52840-sense", "native": ["usb-control"],
+                      "external_profile": "sx1262-lab-rx", "hardware_checked": False}
+        elif args.action == "device":
+            binding = device.Binding.load(args.binding, args.port)
+            result = device.device_command(binding, args.operation)
         print(json.dumps(result))
     except (OSError, ValueError) as exc:
         parser.exit(2, f"wavedeck: {exc}\n")

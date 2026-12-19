@@ -24,3 +24,8 @@ test-host:
 	$(PYTHON) -m unittest discover -s tests
 
 test: test-host test-firmware
+
+.PHONY: usb-helper
+usb-helper:
+	mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -framework CoreFoundation -framework IOKit host/usb_identity.c -o build/usb-identity
