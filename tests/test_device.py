@@ -40,6 +40,13 @@ class Selection(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     device.Binding.load(self.path, self.port)
 
+    def test_nonregular_binding_is_rejected_before_open(self):
+        fifo = self.path.with_suffix(".fifo")
+        os.mkfifo(fifo)
+        with patch.object(os, "open") as opened, self.assertRaises(ValueError):
+            device.Binding.load(fifo, self.port)
+        opened.assert_not_called()
+
     def test_identity(self):
         good = b"2886 8045 0xabc00000 789 1\n"
         with patch.object(device, "run_checked") as run:

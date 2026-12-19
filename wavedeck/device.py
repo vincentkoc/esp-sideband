@@ -30,10 +30,14 @@ class Binding:
         path = Path(path)
         if path.resolve().is_relative_to(ROOT) or path.is_symlink():
             raise ValueError("use a private binding file outside the checkout")
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("binding must be a regular file")
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(path, flags), "rb") as stream:
             st = os.fstat(stream.fileno())
-            if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid()
+            if (not os.path.samestat(before, st) or not stat.S_ISREG(st.st_mode)
+                    or st.st_uid != os.getuid()
                     or st.st_mode & 0o077 or st.st_size > 1024):
                 raise ValueError("binding must be a private owner-only file")
             data = json.loads(stream.read(1025))
