@@ -9,3 +9,7 @@ build/
 *.npy
 *.iq
 .local/
+*.cap20
+*.cu8
+*.sigmf-data
+*.sigmf-meta
