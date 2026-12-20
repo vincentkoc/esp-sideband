@@ -867,6 +867,7 @@ def main(argv=None):
     ap.add_argument("--subg-cmd", help="command returning CC1101 scan_band JSON (e.g. remote SSH bridge)")
     ap.add_argument("--subg-interval", type=float, default=0.0, help="continuously stream 433 MHz CC1101 sweeps every N seconds")
     ap.add_argument("--sweep-cmd", help="command returning 2.4 GHz sweep JSON")
+    ap.add_argument("--csi-cmd", help="streaming command emitting CSI_DATA CSV lines (e.g. remote SSH C6 bridge)")
     args = ap.parse_args(argv)
     bnd = session.load_bundle(args.bundle) if args.bundle else {}
     energy_base = json.loads(args.energy_json.read_text()) if args.energy_json else bnd.get("energy_base")
@@ -880,7 +881,7 @@ def main(argv=None):
         actions["scan-subg"] = lambda: _cmd_json_probe(args.subg_cmd, timeout=30)
     if args.sweep_cmd:
         actions["sweep-24g"] = lambda: _cmd_json_probe(args.sweep_cmd, timeout=90)
-    label = "c6-csi" if args.csi_port else ("demo" if args.demo else (args.replay_csi.name if args.replay_csi else "rx"))
+    label = "c6-csi" if (args.csi_port or args.csi_cmd) else ("demo" if args.demo else (args.replay_csi.name if args.replay_csi else "rx"))
     state = ConsoleState(energy_base=energy_base, energy_active=energy_act,
                          subg_scan=subg_scan, source_label=label, actions=actions)
     stop = threading.Event()
@@ -936,6 +937,22 @@ def main(argv=None):
                     with ser_lock:
                         ser_box["ser"] = None
         threading.Thread(target=live_serial, daemon=True).start()
+    elif args.csi_cmd:
+        def csi_cmd_loop():
+            proc = subprocess.Popen(shlex.split(args.csi_cmd), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+            try:
+                while not stop.is_set() and proc.stdout:
+                    line = proc.stdout.readline()
+                    if not line:
+                        break
+                    if line.startswith("CSI_DATA,"):
+                        try: state.push_csi_line(line)
+                        except ValueError: pass
+            finally:
+                proc.terminate()
+                try: proc.wait(timeout=3)
+                except subprocess.TimeoutExpired: proc.kill()
+        threading.Thread(target=csi_cmd_loop, daemon=True).start()
     elif args.demo:
         threading.Thread(target=generate_demo_stream, args=(state, stop, 0.05), daemon=True).start()
     elif args.replay_csi:
