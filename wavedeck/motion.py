@@ -44,12 +44,16 @@ class Detector:
         self.clock = self.events = self.streak = self.hold_until = 0
         self.active = False
         self.scores = deque(maxlen=5)
+        self.packets = 0
+        self.event_times_ms = []
+        self.calibrated_ms = None
 
     def feed(self, link, ts, vector):
         if self.link is None:
             self.link = link
         if link != self.link:
             raise ValueError('CSI link or format changed; recalibrate with one source')
+        self.packets += 1
         if self.last is not None:
             dt = (ts - self.last) % 2**32
             if not dt or dt >= 2**31:
@@ -83,6 +87,7 @@ class Detector:
             center = statistics.median(self.baseline)
             mad = statistics.median(abs(x-center) for x in self.baseline)
             self.limit = center + max(0.04, 8 * mad)
+            self.calibrated_ms = self.clock // 1000
             self.baseline.clear()
         self.streak = self.streak + 1 if score > self.limit else 0
         # One short disturbance appears twice, when it enters and exits the
@@ -92,10 +97,26 @@ class Detector:
         if not self.active and self.streak >= 3:
             self.events += 1
             self.active = True
+            self.event_times_ms.append(self.clock // 1000)
         elif self.clock >= self.hold_until and score < self.limit * .8:
             self.active = False
         return dict(ms=self.clock // 1000, score=round(score, 4), threshold=round(self.limit, 4),
                     motion=self.active, events=self.events)
+
+    def summary(self):
+        if self.limit is None:
+            raise ValueError('not enough continuous CSI for calibration')
+        elapsed_ms = max(0, (self.clock // 1000) - (self.calibrated_ms or 0))
+        hours = elapsed_ms / 3_600_000
+        return dict(
+            packets=self.packets,
+            calibrated_ms=self.calibrated_ms,
+            monitored_s=round(elapsed_ms / 1000, 2),
+            threshold=round(self.limit, 4),
+            events=self.events,
+            events_per_hour=round(self.events / hours, 2) if hours > 0 else 0.0,
+            event_times_ms=list(self.event_times_ms),
+        )
 
 
 def graph(result):
@@ -107,7 +128,9 @@ def graph(result):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--graph', action='store_true', help='terminal bars instead of JSONL')
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--graph', action='store_true', help='terminal bars instead of JSONL')
+    mode.add_argument('--summary', action='store_true', help='emit one field-trial JSON summary at EOF')
     args = ap.parse_args()
     detector = Detector()
     next_ms = 0
@@ -120,14 +143,18 @@ def main():
             result = detector.feed(*packet)
             if result is None:
                 continue
+            emitted = True
+            if args.summary:
+                continue
             if not args.graph or result['ms'] >= next_ms:
                 print(graph(result) if args.graph else json.dumps(result), flush=True)
                 next_ms = result['ms'] + 100
-                emitted = True
     except (ValueError, csv.Error, RecursionError):
         ap.error('bad CSI stream or changed link; restart with a stable router and format')
     if not emitted:
         ap.error('not enough continuous CSI for calibration')
+    if args.summary:
+        print(json.dumps(detector.summary()))
 
 
 if __name__ == '__main__':

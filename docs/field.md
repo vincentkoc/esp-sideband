@@ -15,9 +15,14 @@ port, USB location from PySerial and lowercase SHA-256 of the UTF-8 USB serial
 ```sh
 mkdir -p build
 (set -C; .venv/bin/python -m wavedeck.sweep --port "$PORT" --location "$LOCATION" \
-  --serial-sha256 "$SERIAL_SHA256" --rounds 16 >build/map.json) && \
-  .venv/bin/python -m wavedeck.energy build/map.json
+  --serial-sha256 "$SERIAL_SHA256" --rounds 16 --auto-gain >build/baseline.json) && \
+  .venv/bin/python -m wavedeck.energy build/baseline.json --plot build/map.png
 ```
+
+Use `--auto-gain` to probe all 16 centers and step gain downward until zero
+windows clip, then lock that single gain index for the full sweep. Pass
+`--gain INDEX` to lock an explicit gain across two comparable A/B runs, then
+diff them with `wavedeck.energy baseline.json --compare active.json --plot diff.png`.
 
 Each round alternates sweep direction. At each 802.15.4 center, sample 16,380
 complex values at 16 MS/s, fixed gain, nominal 12 MHz filter. Verify CRC and
@@ -32,6 +37,17 @@ a protocol nor measures true airtime: 16 rounds represent only 16.128 ms of
 analyzed windows per center, spread over a much longer interval. Compare repeated
 runs with one household device on vs off, keeping antenna and settings fixed.
 
+## Passive 802.11g/n LTF CSI from 40 MS/s ESP-SDR bursts
+
+`wavedeck.wifi_csi` decimates 40 MS/s CAP20 bursts (ESP-SDR rate code `1`) to
+20 MS/s, detects the IEEE 802.11a/g/n Long Training Field via 64-sample
+delay-and-correlate, estimates carrier frequency offset, checks active-to-null
+subcarrier power and channel-impulse compactness, and extracts the 52-subcarrier
+normalized amplitude profile. This validates live Wi-Fi CSI extraction without
+associating to an AP or requiring credentials; continuous 10+ Hz walk-through
+motion tracking still requires continuous CSI streaming firmware such as
+`csi_recv_router`.
+
 ## Wi-Fi motion via router CSI
 
 Use Espressif's [csi_recv_router](https://github.com/espressif/esp-csi/tree/master/examples/get-started/csi_recv_router)
@@ -44,16 +60,19 @@ existing serial reader, or replay a local file:
 
 ```sh
 python3 -m wavedeck.motion --graph < /path/to/c6-router.csv
+python3 -m wavedeck.motion --summary < /path/to/c6-router.csv
 ```
 
-Use `--graph` on a small terminal or omit it for streaming JSON. Keep the room
-still for initial calibration (10 seconds after warmup, at least 50 scores).
-The marker is the threshold. The distance between normalized amplitude profiles
-about 200 ms apart is smoothed over five observations. Three consecutive high
-scores open an event, with a 350 ms hold to avoid counting the trailing edge.
-Samples must come from a single stable router, channel and CSI format. A gap over
-300 ms clears comparison history. Restart after moving either endpoint. No MACs
-or raw CSI in output. This measures channel changes, **not presence or identity**.
+Use `--graph` on a small terminal, `--summary` for one field-trial JSON report
+at EOF (duration, threshold, event count, events/hour, timestamps), or omit both
+for streaming JSON. Keep the room still for initial calibration (10 seconds
+after warmup, at least 50 scores). The marker is the threshold. The distance
+between normalized amplitude profiles about 200 ms apart is smoothed over five
+observations. Three consecutive high scores open an event, with a 350 ms hold
+to avoid counting the trailing edge. Samples must come from a single stable
+router, channel and CSI format. A gap over 300 ms clears comparison history.
+Restart after moving either endpoint. No MACs or raw CSI in output. This
+measures channel changes, **not presence or identity**.
 
 For a field test, compare 20 separated walk-throughs with independent event times
 against 30 minutes in a vacant room with the fan running. Record misses and

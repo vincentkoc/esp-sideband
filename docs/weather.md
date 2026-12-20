@@ -1,9 +1,10 @@
-# Nexus outdoor thermometer · 433.92 MHz
+# 433 MHz weather sensors and CC1101 band survey
 
 Run from the repository root. Replay uses only the Python standard library.
 
 ```sh
 python3 -m wavedeck.weather --pulses nexus.txt
+python3 -m wavedeck.weather --pulses rubicson.txt --include-rubicson
 python3 -m unittest discover -s tests -p test_weather.py
 ```
 
@@ -21,8 +22,9 @@ python3 -c 'for _ in range(3):
 
 Expect one Nexus-T reading: ID 183, channel 1, battery OK, 24.9 °C. Humidity
 zero denotes no hygrometer. A sensor ID can change after battery replacement.
+Pass `--include-rubicson` to also decode CRC-8 validated Rubicson/TE44 frames.
 
-## Live RX on Cardputer Zero
+## Live RX and band survey on Cardputer Zero
 
 Use only with your own nearby sensor and an **idle, exclusively available**
 CC1101 (26 MHz crystal, mode 0, `/dev/spidev0.1`). The existing `spidev`
@@ -30,15 +32,18 @@ Python binding is required only here. Do not run alongside another radio app;
 the advisory lock only protects cooperating clients.
 
 ```sh
-python3 -m wavedeck.weather --listen 70 --threshold-dbm -85
+python3 -m wavedeck.weather --scan-band --start-mhz 433.05 --stop-mhz 434.79 --step-mhz 0.05
+python3 -m wavedeck.weather --listen 70 --auto-threshold --margin-db 12 --include-rubicson
 ```
 
-Listen for 1–120 seconds. The JSON result contains RSSI sample and mark counts
-plus `weather` (an empty array if no validated reading). No raw samples or
-traffic are saved. The threshold is approximate (−110 to −35 dBm, 3 dB
-hysteresis); lower it for weak signals, raise it for noise. Polling occupies
-CPU and Linux scheduling may miss edges. Allow a complete reporting interval;
-for example, the DG-R8H sends about once a minute.
+`--scan-band` sweeps the selected sub-GHz range with a 58 kHz RX filter and
+reports per-frequency min/median/P95/max RSSI plus overall band noise floor and
+top peaks. `--listen` runs for 1–120 seconds, optionally auto-calibrating the
+RSSI gate from a 1-second ambient floor measurement (`--auto-threshold`), and
+returns RSSI summary stats, structural pulse counts, and `weather`. No raw
+samples or traffic are saved. Polling occupies CPU and Linux scheduling may miss
+edges. Allow a complete reporting interval; for example, the DG-R8H sends about
+once a minute.
 
 Only RX and IDLE strobes are used. SPI RSSI polling needs no GPIO wiring or
 pin changes. The receiver verifies the chip and IDLE state, saves the affected
@@ -52,9 +57,10 @@ The [rtl_433 Nexus protocol](https://github.com/merbanan/rtl_433/blob/master/src
 uses 36 MSB-first bits: ID, battery/test/channel, signed 12-bit tenths °C,
 `F` marker and humidity. We allow a trailing zero and require three matching
 payloads in a burst. Channel 4, implausible humidity and Rubicson CRC matches
-are rejected. Nexus has **no checksum**: repeats reduce false reports but do
-not authenticate readings, and the overlap filter can reject a genuine sensor.
-No sauna or other weather protocols are decoded.
+are rejected by default (Rubicson/TE44 frames are decoded when
+`--include-rubicson` is passed). Nexus has **no checksum**: repeats reduce
+false reports but do not authenticate readings, and the overlap filter can
+reject a genuine sensor.
 
 Tests use three measured rows from [rtl_433_tests Nexus 03](https://github.com/merbanan/rtl_433_tests/tree/master/tests/nexus/03)
 (`g027_433.92M_250k.cu8`: four-sample bins, mean squared magnitude around

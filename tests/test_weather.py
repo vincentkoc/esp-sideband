@@ -1,3 +1,4 @@
+from collections import Counter
 import unittest
 from unittest.mock import patch
 
@@ -8,8 +9,8 @@ def row(word, extra=''):
     return [(500, 1000 if b == '0' else 2000) for b in f'{word:036b}' + extra] + [(500, 4000)]
 
 
-def decode(pairs):
-    return list(weather.decode_pairs(pairs))
+def decode(pairs, include_rubicson=False):
+    return list(weather.decode_pairs(pairs, include_rubicson=include_rubicson))
 
 
 class Weather(unittest.TestCase):
@@ -41,6 +42,13 @@ class Weather(unittest.TestCase):
             {'model': 'Nexus-T', 'id': 66, 'channel': 1, 'battery_ok': False,
              'temperature_C': -12.3, 'test': True}])
 
+    def test_rubicson_opt_in(self):
+        # 0xB780F9F25 has valid Rubicson CRC-8 = 0x25.
+        self.assertFalse(decode(row(0xB780F9F25) * 3))
+        self.assertEqual(decode(row(0xB780F9F25) * 3, include_rubicson=True), [
+            {'model': 'Rubicson-Temperature', 'id': 183, 'channel': 1,
+             'battery_ok': True, 'temperature_C': 24.9}])
+
     def test_burst_scope(self):
         a, b = row(0xB510BEF47), row(0xB780F9F00)
         self.assertFalse(decode(a + b + a))
@@ -60,18 +68,26 @@ class Weather(unittest.TestCase):
                    for v in [8] * (mark // 100) + [204] * (gap // 100)] + [204] * 15
         clock = iter(range(0, 1000000000, 100000))
         stats = {'samples': 0, 'marks': 0}
+        hist = Counter()
+        ps = {}
         with patch.object(weather.time, 'monotonic_ns', side_effect=clock):
-            pairs = weather._sample_pairs(samples.pop, 1, -85, stats, lambda: not samples)
+            pairs = weather._sample_pairs(samples.pop, 1, -85, stats, lambda: not samples,
+                                          rssi_hist=hist, pulse_summary=ps)
             samples.reverse()
             self.assertEqual(decode(pairs)[0]['temperature_C'], 24.9)
+        summary = weather._rssi_summary(hist)
+        self.assertEqual(summary['max'], -70.0)
+        self.assertEqual(summary['min'], -100.0)
+        self.assertGreater(ps['pairs'], 100)
 
 
 class FakeSPI:
     mode = 0
 
-    def __init__(self):
+    def __init__(self, rssi_fn=None):
         self.regs = {0x31: 0x14, 0x35: 1}
         self.strobes = []
+        self.rssi_fn = rssi_fn
 
     def xfer2(self, data, speed):
         address = data[0]
@@ -80,12 +96,20 @@ class FakeSPI:
             self.regs[0x35] = {0x34: 13, 0x36: 1}[address]
             self.regs[0x24] = 42
         elif address & 128:
-            return [0, self.regs.get(address & 63, 0)]
+            reg = address & 63
+            if reg == 0x34 and self.rssi_fn is not None:
+                return [0, self.rssi_fn(self.regs)]
+            return [0, self.regs.get(reg, 0)]
         else:
             self.regs[address] = data[1]
 
 
 class Radio(unittest.TestCase):
+    def test_freq_regs(self):
+        self.assertEqual(weather._freq_regs(433.92), (0x10, 0xB0, 0x71))
+        with self.assertRaises(ValueError):
+            weather._freq_regs(100.0)
+
     def test_restore_after_exception(self):
         spi = FakeSPI()
         with self.assertRaises(InterruptedError):
@@ -93,6 +117,20 @@ class Radio(unittest.TestCase):
                 self.assertEqual([spi.regs[a] for a in (13, 14, 15)], [16, 176, 113])
                 raise InterruptedError
         self.assertEqual(spi.strobes, [0x34, 0x36])
+        self.assertEqual({k: v for k, v in spi.regs.items() if v}, {0x31: 20, 0x35: 1})
+
+    def test_scan_band_restores_and_finds_peak(self):
+        target = weather._freq_regs(433.90)
+        spi = FakeSPI(rssi_fn=lambda r: 20 if (r.get(13), r.get(14), r.get(15)) == target else 200)
+        t = [0]
+        def fake_ns():
+            t[0] += 5_000_000
+            return t[0]
+        with patch.object(weather.time, 'monotonic_ns', side_effect=fake_ns),              patch.object(weather.time, 'sleep', return_value=None):
+            res = weather.scan_band(433.80, 434.00, 0.05, dwell_ms=20, spi=spi)
+        self.assertEqual(len(res['channels']), 5)
+        self.assertEqual(res['top_peaks'][0]['mhz'], 433.9)
+        self.assertEqual(res['top_peaks'][0]['max'], -64.0)
         self.assertEqual({k: v for k, v in spi.regs.items() if v}, {0x31: 20, 0x35: 1})
 
     def test_refuse_busy_or_wrong_chip(self):

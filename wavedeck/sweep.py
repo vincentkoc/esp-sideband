@@ -7,7 +7,7 @@ import sys
 import time
 import zlib
 
-from .energy import CENTERS, summarize
+from .energy import CENTERS, measure, summarize
 from .cap20 import HEADER
 
 REVISION = '3ab3b65bb62f2d9427ee33c2c3b627427e729294'
@@ -25,7 +25,7 @@ def check_binding(port, location, serial_hash):
         raise ValueError('not the allocated C6')
 
 
-def capture(stream, rounds, settings):
+def capture(stream, rounds, settings, gain=None, auto_gain=False):
     def reply(text):
         stream.write((text + '\n').encode('ascii'))
         line = stream.readline(1024)
@@ -37,6 +37,21 @@ def capture(stream, rounds, settings):
         if reply(text).split()[:1] != [b'OK']:
             raise ValueError('unexpected settings response')
 
+    def grab_burst(mhz, seen):
+        set_value(f'FREQ {mhz}')
+        time.sleep(.02)
+        m = HEADER.fullmatch(reply('CAP20 16380 6'))
+        if not m or int(m[1]) != 16380:
+            raise ValueError('bad capture header')
+        raw = stream.read(40950)
+        if len(raw) != 40950 or zlib.crc32(raw) != int(m[2], 16):
+            raise ValueError('damaged burst')
+        digest = hashlib.sha256(raw).digest()
+        if digest in seen:
+            raise ValueError('duplicate burst')
+        seen.add(digest)
+        return raw
+
     nonce = f'SYNC {time.monotonic_ns()}'
     stream.reset_input_buffer()
     if reply(nonce).strip() != nonce.encode():
@@ -47,31 +62,41 @@ def capture(stream, rounds, settings):
             raise ValueError('requires qualified C6 burst firmware')
         limits = json.loads(reply('LIMITS?').removeprefix(b'LIMITS '))
         lo, hi, step = limits['gain']
-        gain = lo + (3 * (hi - lo) // (4 * step)) * step
-        if not 0 <= gain <= 127:
+        if not (0 <= lo <= hi <= 127 and step >= 1):
             raise ValueError('bad receiver limits')
-        settings.update(gain_index=gain, rounds=rounds, sample_rate=16000000)
+        if gain is None:
+            chosen = lo + (3 * (hi - lo) // (4 * step)) * step
+        else:
+            if not (lo <= gain <= hi and (gain - lo) % step == 0):
+                raise ValueError(f'gain {gain} outside receiver limits [{lo}, {hi}] step {step}')
+            chosen = gain
         for pin in (3, 14):
             set_value(f'GPIO {pin} 0')
             time.sleep(.1)
         set_value('BANDWIDTH 12')
-        set_value(f'GAIN MANUAL {gain}')
         seen = set()
+        probe_history = []
+        if auto_gain:
+            backoff = max(step, ((hi - lo) // (10 * step)) * step)
+            while True:
+                set_value(f'GAIN MANUAL {chosen}')
+                clipped_total = 0
+                for mhz in CENTERS:
+                    raw = grab_burst(mhz, seen)
+                    _, c = measure(raw)
+                    clipped_total += c
+                probe_history.append({'gain_index': chosen, 'clipped': clipped_total})
+                if clipped_total == 0 or chosen <= lo:
+                    break
+                chosen = max(lo, chosen - backoff)
+            settings['auto_gain'] = True
+            settings['probe_history'] = probe_history
+        else:
+            set_value(f'GAIN MANUAL {chosen}')
+        settings.update(gain_index=chosen, rounds=rounds, sample_rate=16000000)
         for i in range(rounds):
             for mhz in CENTERS[::1 if i % 2 == 0 else -1]:
-                set_value(f'FREQ {mhz}')
-                time.sleep(.02)
-                m = HEADER.fullmatch(reply('CAP20 16380 6'))
-                if not m or int(m[1]) != 16380:
-                    raise ValueError('bad capture header')
-                raw = stream.read(40950)
-                if len(raw) != 40950 or zlib.crc32(raw) != int(m[2], 16):
-                    raise ValueError('damaged burst')
-                digest = hashlib.sha256(raw).digest()
-                if digest in seen:
-                    raise ValueError('duplicate burst')
-                seen.add(digest)
-                yield mhz, raw
+                yield mhz, grab_burst(mhz, seen)
     finally:
         reply('RELEASE')
 
@@ -84,6 +109,10 @@ def main():
     p.add_argument('--location', required=True)
     p.add_argument('--serial-sha256', required=True)
     p.add_argument('--rounds', type=int, default=12)
+    g = p.add_mutually_exclusive_group()
+    g.add_argument('--gain', type=int, help='fixed manual gain index')
+    g.add_argument('--auto-gain', action='store_true',
+                   help='probe channels and step gain down until unclipped')
     args = p.parse_args()
     if not 1 <= args.rounds <= 32:
         p.error('rounds must be 1..32')
@@ -96,7 +125,8 @@ def main():
     settings = {}
     with serial.Serial(args.port, 2000000, timeout=3, write_timeout=3, exclusive=True) as stream:
         check_binding(*binding)
-        with closing(capture(stream, args.rounds, settings)) as bursts:
+        with closing(capture(stream, args.rounds, settings,
+                             gain=args.gain, auto_gain=args.auto_gain)) as bursts:
             result = summarize(bursts)
     print(json.dumps({**settings, **result}, allow_nan=False))
 
