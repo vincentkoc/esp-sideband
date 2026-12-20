@@ -12,7 +12,7 @@ import threading
 import time
 import numpy as np
 
-from . import motion, probe
+from . import motion, probe, session
 
 ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -279,6 +279,31 @@ class ConsoleState:
             self._log("PROBE", f"{len(self.probed_devices)} DEV", "USB/SPI", "RX-ONLY")
             self._notify_locked(force=True)
         return inv
+
+    def ingest_airsea(self, summary):
+        mode = summary.get("mode")
+        accepted = int(summary.get("accepted", 0))
+        types = summary.get("types") or {}
+        if mode not in ("adsb", "ais") or accepted < 0:
+            raise ValueError("invalid airsea summary")
+        with self.lock:
+            if mode == "adsb":
+                self.airsea["aircraft"] = self.airsea.get("aircraft", 0) + accepted
+            else:
+                self.airsea["vessels"] = self.airsea.get("vessels", 0) + accepted
+            self.airsea["frames"] = self.airsea.get("aircraft", 0) + self.airsea.get("vessels", 0)
+            targets = list(self.airsea.get("targets") or [])
+            for k, cnt in sorted(types.items()):
+                label = f"TC{k}" if mode == "adsb" else f"AIS-{k}"
+                kind = "air" if mode == "adsb" else "sea"
+                ang = (hash((kind, label)) % 360)
+                rng = 0.25 + ((hash((label, kind)) % 65) / 100.0)
+                targets = [t for t in targets if t.get("label") != label]
+                targets.append({"kind": kind, "label": label, "bearing_deg": ang, "range_norm": round(rng, 2), "detail": f"{int(cnt)} frames"})
+            self.airsea["targets"] = targets[:16]
+            self._log("AIR" if mode == "adsb" else "SEA", "1090.000 MHz" if mode == "adsb" else "162.000 MHz", f"+{accepted} FRM", mode.upper())
+            self._notify_locked(force=True)
+        return {"ok": True, "frames": self.airsea["frames"]}
 
     def clear_marks(self):
         with self.lock:
@@ -721,6 +746,11 @@ def make_handler(state):
             if self.path == "/api/mark":
                 entry = state.add_mark(body.get("label", "mark"))
                 self._send(200, "application/json", json.dumps(entry))
+            elif self.path == "/api/ingest/airsea":
+                try:
+                    self._send(200, "application/json", json.dumps(state.ingest_airsea(body)))
+                except ValueError as exc:
+                    self._send(400, "application/json", json.dumps({"error": str(exc)}))
             elif self.path == "/api/marks/clear":
                 self._send(200, "application/json", json.dumps(state.clear_marks()))
             elif self.path == "/api/action":
@@ -784,13 +814,15 @@ def main(argv=None):
     ap.add_argument("--energy-json", type=Path, help="load baseline 2.4 GHz sweep JSON")
     ap.add_argument("--energy-active-json", type=Path, help="optional active A/B 2.4 GHz sweep JSON")
     ap.add_argument("--subg-json", type=Path, help="load CC1101 433 MHz band survey JSON")
+    ap.add_argument("--bundle", type=Path, help="load multi-band session bundle JSON")
     ap.add_argument("--subg-local", action="store_true", help="enable live local SPI0.1 CC1101 --scan-band trigger")
     ap.add_argument("--subg-cmd", help="command returning CC1101 scan_band JSON (e.g. remote SSH bridge)")
     ap.add_argument("--sweep-cmd", help="command returning 2.4 GHz sweep JSON")
     args = ap.parse_args(argv)
-    energy_base = json.loads(args.energy_json.read_text()) if args.energy_json else None
-    energy_act = json.loads(args.energy_active_json.read_text()) if args.energy_active_json else None
-    subg_scan = json.loads(args.subg_json.read_text()) if args.subg_json else None
+    bnd = session.load_bundle(args.bundle) if args.bundle else {}
+    energy_base = json.loads(args.energy_json.read_text()) if args.energy_json else bnd.get("energy_base")
+    energy_act = json.loads(args.energy_active_json.read_text()) if args.energy_active_json else bnd.get("energy_active")
+    subg_scan = json.loads(args.subg_json.read_text()) if args.subg_json else bnd.get("subg_scan")
     actions = {}
     if args.subg_local:
         from . import weather

@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import sys
+from urllib.request import Request, urlopen
 from collections import Counter
 from functools import reduce
 from operator import xor
@@ -88,10 +89,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=PARSERS, help='adsb: AVR DF17; ais: single AIVDM')
     parser.add_argument('--limit', type=int, help='stop after this many input lines')
+    parser.add_argument('--push', metavar='URL', help='post aggregate summary to console /api/ingest/airsea')
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error('--limit must be positive')
     summary = summarize(sys.stdin.buffer, args.mode, args.limit)
+    if args.push and summary['accepted']:
+        req = Request(args.push.rstrip('/') + '/api/ingest/airsea', data=json.dumps(summary).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
+        with urlopen(req, timeout=5):
+            pass
     print(json.dumps(summary, sort_keys=True))
     return 0 if summary['accepted'] else 1
 
