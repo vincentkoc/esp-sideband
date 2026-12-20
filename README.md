@@ -86,3 +86,6 @@ Separate Python entry points, no automatic device selection or flashing:
 - [2.4 GHz burst map and router motion](docs/field.md): `wavedeck.sweep` → `wavedeck.energy` on ESP-SDR; `wavedeck.motion` consumes Espressif CSI CSV instead.
 - [433.92 MHz Nexus thermometer](docs/weather.md): `wavedeck.weather` accepts pulse replay or bounded CC1101 reception on Cardputer Zero.
 - [Aircraft and marine counts](docs/airsea.md): `wavedeck.airsea` checks AVR DF17 or single-fragment AIVDM from an external decoder. A live feed needs separate RF hardware.
+
+- [Passive C6 Wi-Fi CSI firmware](firmware-c6-csi/README.md): receive-only ESP-IDF v5.4 XIAO ESP32-C6 CSI streamer paired with `wavedeck.csi_live` and `wavedeck.motion --auto-lock`.
+- [Sub-GHz spectrum & OOK analyzer](wavedeck/subg.py): CC1101 carrier classifier, band plots, and EV1527/Prologue/Nexus/Rubicson pulse decoding.

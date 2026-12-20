@@ -53,7 +53,7 @@ def main(argv=None):
             result = {"frames": adsb.decode_iq(reader(args.input))}
         elif args.action == "capabilities":
             result = {"offline": ["cap20-spectrum", "waterfall", "df17-crc", "df17-iq"],
-                      "field_modules": ["motion", "weather", "sweep", "energy", "airsea"],
+                      "field_modules": ["motion", "csi_live", "wifi_csi", "weather", "subg", "sweep", "energy", "airsea"],
                       "board": "xiao-nrf52840-sense", "native": ["usb-control"],
                       "external_profile": "sx1262-lab-rx", "hardware_checked": False}
         elif args.action == "device":
