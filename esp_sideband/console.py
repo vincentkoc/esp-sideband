@@ -135,137 +135,219 @@ class ConsoleState:
 
 
 HTML_PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>ESP-Sideband · Live RF Console</title><style>
-:root{--bg:#0b1020;--panel:#121a2f;--border:#233154;--text:#e2e8f0;--muted:#94a3b8;--accent:#38bdf8;--warn:#f97316;--ok:#22c55e;--bad:#ef4444;}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,monospace}
-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 18px;border-bottom:1px solid var(--border);background:#0f172a}
-.brand{font-weight:700;font-size:16px;letter-spacing:.4px}.brand span{color:var(--accent)}
-.pills{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.pill{padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:#17223b;color:var(--text)}
-.pill.ok{border-color:#166534;background:#052e16;color:#86efac}
-.pill.motion{border-color:#9a3412;background:#431407;color:#fdba74;font-weight:700}
-button{background:#1d4ed8;color:#fff;border:0;border-radius:6px;padding:6px 12px;font:600 12px inherit;cursor:pointer}
-main{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;padding:14px 18px;max-width:1400px;margin:0 auto}
-@media(max-width:960px){main{grid-template-columns:1fr}}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px}
-.card h2{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.7px;color:var(--muted);display:flex;justify-content:space-between}
-canvas{width:100%;display:block;border-radius:6px;background:#070b16}
-.grid2{display:grid;grid-template-columns:1.5fr 1fr;gap:10px;margin-top:10px}
-.statrow{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
-.statrow strong{color:var(--text)}
-</style></head><body>
-<header><div class="brand"><span>ESP-SIDEBAND</span> · Multi-Band Passive RF Console</div>
-<div class="pills"><span class="pill ok">RX-ONLY</span><span class="pill" id="srcPill">source: --</span>
-<span class="pill" id="ratePill">0.0 Hz</span><span class="pill" id="statePill">CALIBRATING</span>
-<button id="markBtn" onclick="markWalk()">+ Mark Walk-Through</button></div></header>
-<main>
-<section class="card" style="grid-column:1 / -1">
-<h2><span>Through-Wall Wi-Fi CSI Radar (52 Subcarriers)</span><span id="csiMeta">waiting for CSI...</span></h2>
-<canvas id="heatCanvas" width="1100" height="190"></canvas>
-<div class="grid2"><div><canvas id="traceCanvas" width="720" height="165"></canvas></div>
-<div><canvas id="cadCanvas" width="420" height="165"></canvas></div></div>
-<div class="statrow"><div>Events: <strong id="evCount">0</strong></div>
-<div>Threshold: <strong id="thrVal">--</strong></div>
-<div>Current score: <strong id="curScore">--</strong></div>
-<div>Cadence peak: <strong id="cadPeak">--</strong></div>
-<div>Ground-truth marks: <strong id="markCount">0</strong></div></div></section>
-<section class="card"><h2><span>2.4 GHz Interference Map (Zigbee 11-26 · Wi-Fi 1/6/11)</span><span id="eMeta">--</span></h2>
-<canvas id="energyCanvas" width="640" height="220"></canvas></section>
-<section class="card"><h2><span>433 MHz Sub-GHz Band Survey (CC1101)</span><span id="sMeta">--</span></h2>
-<canvas id="subgCanvas" width="540" height="220"></canvas></section>
-</main><script>
-function heatColor(v){
-  var t=Math.max(0,Math.min(1,v/0.08));
-  var r=Math.round(t<0.5?10+t*160:90+(t-0.5)*330);
-  var g=Math.round(t<0.5?20+t*240:140+(t-0.5)*140);
-  var b=Math.round(t<0.5?55+t*280:195-(t-0.5)*320);
-  return "rgb("+Math.min(255,r)+","+Math.min(255,g)+","+Math.max(20,b)+")";
+<html lang="en" data-theme="paper"><head><meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>ESP-SIDEBAND</title><style>
+:root,[data-theme="paper"]{--bg:#f2eee3;--card:#faf7ee;--ink:#161614;--dim:#6e6a5e;--grid:#dcd6c4;--hi:#e64a19;--hi2:#2d6a4f;--shade1:#e5e0d0;--shade2:#bfb8a4;--shade3:#635f54;--shade4:#161614;}
+[data-theme="dmg"]{--bg:#9bbc0f;--card:#cadc9f;--ink:#0f380f;--dim:#306230;--grid:#8bac0f;--hi:#0f380f;--hi2:#306230;--shade1:#9bbc0f;--shade2:#8bac0f;--shade3:#306230;--shade4:#0f380f;}
+[data-theme="crt"]{--bg:#0e0c09;--card:#16120c;--ink:#ffb000;--dim:#9c6b08;--grid:#2d2210;--hi:#ff4d00;--hi2:#ffb000;--shade1:#22190c;--shade2:#5c3d08;--shade3:#b87a08;--shade4:#ffb000;}
+*{box-sizing:border-box;border-radius:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.4 ui-monospace,"SF Mono","Menlo","Consolas",monospace;font-variant-numeric:tabular-nums;-webkit-font-smoothing:none}
+.wrap{max-width:1240px;margin:0 auto;padding:14px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:10px 14px;margin-bottom:12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px;letter-spacing:1.4px}
+.led{width:10px;height:10px;background:var(--hi2);border:2px solid var(--ink);display:inline-block}
+.led.hot{background:var(--hi)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tag{border:2px solid var(--ink);padding:2px 8px;font-weight:700;font-size:11px;letter-spacing:.6px;background:var(--bg)}
+.tag.inv{background:var(--ink);color:var(--card)}
+.tag.hot{background:var(--hi);color:#fff;border-color:var(--ink)}
+button{font:700 11px/1 inherit;letter-spacing:.6px;padding:5px 10px;border:2px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
+button:active{transform:translate(2px,2px);box-shadow:none}
+button.pri{background:var(--ink);color:var(--card)}
+button.on{background:var(--hi);color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px 14px}
+.card.full{grid-column:1 / -1}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:12px}
+.head h2{margin:0;font-size:12px;letter-spacing:1.2px;text-transform:uppercase}
+.meta{font-size:11px;color:var(--dim);white-space:nowrap}
+canvas{width:100%;display:block;border:2px solid var(--ink);background:var(--bg);image-rendering:pixelated}
+.subgrid{display:grid;grid-template-columns:1.55fr 1fr;gap:12px;margin-top:9px}
+@media(max-width:760px){.subgrid{grid-template-columns:1fr}}
+.meters{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:9px}
+@media(max-width:760px){.meters{grid-template-columns:repeat(2,1fr)}}
+.cell{border:2px solid var(--ink);background:var(--bg);padding:6px 8px}
+.cell .k{font-size:10px;color:var(--dim);letter-spacing:.8px;text-transform:uppercase}
+.cell .v{font-size:15px;font-weight:700;margin-top:2px}
+.cap{display:flex;justify-content:space-between;font-size:10px;color:var(--dim);margin-top:5px;letter-spacing:.5px}
+</style></head><body><div class="wrap">
+<header>
+  <div class="brand"><span class="led" id="led"></span>ESP-SIDEBAND</div>
+  <div class="bar">
+    <span class="tag">RX-ONLY</span>
+    <span class="tag" id="srcTag">--</span>
+    <span class="tag" id="rateTag">0.0 HZ</span>
+    <span class="tag inv" id="stateTag">WAIT</span>
+    <button class="pri" onclick="markWalk()">+ MARK</button>
+    <button id="sfxBtn" onclick="toggleSfx()">SFX OFF</button>
+    <button onclick="setTheme('paper')">PAPER</button>
+    <button onclick="setTheme('dmg')">DMG</button>
+    <button onclick="setTheme('crt')">CRT</button>
+  </div>
+</header>
+<div class="grid">
+  <section class="card full">
+    <div class="head"><h2>01 // THROUGH-WALL WI-FI CSI</h2><span class="meta" id="csiMeta">WAITING FOR STREAM</span></div>
+    <canvas id="heatCanvas" width="960" height="124"></canvas>
+    <div class="subgrid">
+      <div><canvas id="traceCanvas" width="600" height="114"></canvas><div class="cap"><span>MOTION DISTANCE</span><span>DASH = THRESHOLD</span></div></div>
+      <div><canvas id="cadCanvas" width="360" height="114"></canvas><div class="cap"><span>0.1 HZ</span><span>CADENCE FFT (WALK 0.8-2.5 HZ)</span><span>4.0 HZ</span></div></div>
+    </div>
+    <div class="meters">
+      <div class="cell"><div class="k">EVENTS</div><div class="v" id="evCount">00</div></div>
+      <div class="cell"><div class="k">THRESHOLD</div><div class="v" id="thrVal">--</div></div>
+      <div class="cell"><div class="k">SCORE</div><div class="v" id="curScore">--</div></div>
+      <div class="cell"><div class="k">CADENCE</div><div class="v" id="cadPeak">--</div></div>
+      <div class="cell"><div class="k">MARKS</div><div class="v" id="markCount">00</div></div>
+    </div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>02 // 2.4 GHZ CHANNELS</h2><span class="meta" id="eMeta">NO SWEEP</span></div>
+    <canvas id="energyCanvas" width="540" height="172"></canvas>
+    <div class="cap"><span>ZIGBEE 11-26</span><span>SOLID=BASE · ACCENT=ACTIVE</span></div>
+  </section>
+  <section class="card">
+    <div class="head"><h2>03 // 433 MHZ SUB-G</h2><span class="meta" id="sMeta">NO SCAN</span></div>
+    <canvas id="subgCanvas" width="540" height="172"></canvas>
+    <div class="cap"><span id="sLo">432.80</span><span>CC1101 RSSI · PEAK / MEDIAN</span><span id="sHi">434.80</span></div>
+  </section>
+</div></div>
+<script>
+var SFX=false,LAST_EV=0,LAST_ST=null;
+function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
+function setTheme(t){document.documentElement.setAttribute("data-theme",t);if(LAST_ST)render(LAST_ST);}
+function bleep(hz,ms){if(!SFX)return;try{var a=new (window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.type="square";o.frequency.value=hz;g.gain.value=0.05;o.connect(g);g.connect(a.destination);o.start();setTimeout(function(){o.stop();a.close();},ms);}catch(e){}}
+function toggleSfx(){SFX=!SFX;var b=document.getElementById("sfxBtn");b.textContent=SFX?"SFX ON":"SFX OFF";b.className=SFX?"on":"";if(SFX)bleep(880,55);}
+function drawGrid(ctx,w,h,nx,ny){
+  ctx.strokeStyle=css("--grid");ctx.lineWidth=1;
+  for(var i=1;i<nx;i++){var x=Math.round(i*w/nx)+0.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}
+  for(var j=1;j<ny;j++){var y=Math.round(j*h/ny)+0.5;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
 }
 function drawHeatmap(rows){
   var c=document.getElementById("heatCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle="#070b16";ctx.fillRect(0,0,c.width,c.height);
-  if(!rows||!rows.length){ctx.fillStyle="#64748b";ctx.fillText("No CSI subcarrier frames yet",16,30);return;}
-  var cols=rows.length,nSub=rows[0].length||1,cw=c.width/Math.max(cols,60),ch=c.height/nSub;
-  for(var x=0;x<cols;x++){var row=rows[x];for(var y=0;y<row.length;y++){
-    ctx.fillStyle=heatColor(row[y]);ctx.fillRect(x*cw,c.height-(y+1)*ch,Math.ceil(cw)+1,Math.ceil(ch)+1);
-  }}
+  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
+  if(!rows||!rows.length){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("NO CSI FRAMES",12,24);return;}
+  var pal=[css("--bg"),css("--shade1"),css("--shade2"),css("--shade3"),css("--shade4"),css("--hi")];
+  var cols=rows.length,nSub=26,cw=Math.floor(c.width/Math.max(cols,64)),ch=Math.floor(c.height/nSub);
+  var ox=c.width-cols*cw;
+  for(var x=0;x<cols;x++){
+    var row=rows[x],step=Math.max(1,Math.floor(row.length/nSub));
+    for(var y=0;y<nSub;y++){
+      var v=row[Math.min(row.length-1,y*step)];
+      var q=v<0.006?0:v<0.015?1:v<0.028?2:v<0.045?3:v<0.068?4:5;
+      if(q===0)continue;
+      ctx.fillStyle=pal[q];
+      ctx.fillRect(ox+x*cw,c.height-(y+1)*ch,Math.max(1,cw-1),Math.max(1,ch-1));
+    }
+  }
 }
 function drawTrace(scores,thr){
   var c=document.getElementById("traceCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle="#070b16";ctx.fillRect(0,0,c.width,c.height);
-  if(!scores||!scores.length){ctx.fillStyle="#64748b";ctx.fillText("Calibrating baseline (10s)...",12,24);return;}
-  var maxY=Math.max((thr||0.06)*2.2,0.08);scores.forEach(function(s){if(s.score>maxY)maxY=s.score*1.1;});
-  var pad=26,w=c.width-pad-10,h=c.height-28;
-  function xAt(i){return pad+(i/Math.max(1,scores.length-1))*w;}
-  function yAt(v){return 10+h-(v/maxY)*h;}
-  scores.forEach(function(s,i){if(s.motion){ctx.fillStyle="rgba(249,115,22,0.22)";ctx.fillRect(xAt(i)-2,10,5,h);}});
-  if(thr){var yt=yAt(thr);ctx.strokeStyle="#ef4444";ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(pad,yt);ctx.lineTo(pad+w,yt);ctx.stroke();ctx.setLineDash([]);}
-  ctx.strokeStyle="#38bdf8";ctx.lineWidth=2;ctx.beginPath();
-  scores.forEach(function(s,i){var x=xAt(i),y=yAt(s.score);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
-  ctx.fillStyle="#94a3b8";ctx.font="11px monospace";ctx.fillText("Motion Score vs Adaptive Threshold",pad+6,18);
+  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
+  drawGrid(ctx,c.width,c.height,8,4);
+  if(!scores||!scores.length){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("CALIBRATING (10S)",12,24);return;}
+  var maxY=Math.max((thr||0.06)*2.1,0.08);scores.forEach(function(s){if(s.score>maxY)maxY=s.score*1.12;});
+  var pad=10,w=c.width-20,h=c.height-20;
+  function xAt(i){return Math.round(pad+(i/Math.max(1,scores.length-1))*w);}
+  function yAt(v){return Math.round(pad+h-(v/maxY)*h);}
+  scores.forEach(function(s,i){if(s.motion){ctx.fillStyle=css("--shade1");ctx.fillRect(xAt(i)-2,pad,4,h);}});
+  if(thr){var yt=yAt(thr)+0.5;ctx.strokeStyle=css("--hi");ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(pad,yt);ctx.lineTo(pad+w,yt);ctx.stroke();ctx.setLineDash([]);}
+  ctx.strokeStyle=css("--ink");ctx.lineWidth=2;ctx.beginPath();
+  scores.forEach(function(s,i){var x=xAt(i),y=yAt(s.score);if(i===0)ctx.moveTo(x,y);else{ctx.lineTo(x,y);}});ctx.stroke();
 }
 function drawCadence(cad){
   var c=document.getElementById("cadCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle="#070b16";ctx.fillRect(0,0,c.width,c.height);
-  if(!cad||!cad.bins_hz||!cad.bins_hz.length){ctx.fillStyle="#64748b";ctx.fillText("Waiting for cadence FFT...",12,24);return;}
+  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
+  drawGrid(ctx,c.width,c.height,6,4);
+  if(!cad||!cad.bins_hz||!cad.bins_hz.length){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("FFT WARMUP",12,24);return;}
   var maxM=0.015;cad.mags.forEach(function(v){if(v>maxM)maxM=v*1.1;});
-  var pad=20,w=c.width-30,h=c.height-32,bw=w/cad.bins_hz.length;
-  cad.bins_hz.forEach(function(hz,i){var bh=(cad.mags[i]/maxM)*h;
-    ctx.fillStyle=(hz>=0.8&&hz<=2.5)?"#f97316":(hz>=0.15&&hz<=0.45)?"#22c55e":"#38bdf8";
-    ctx.fillRect(pad+i*bw,12+h-bh,Math.max(2,bw-2),bh);});
-  ctx.fillStyle="#94a3b8";ctx.font="11px monospace";
-  ctx.fillText("Cadence FFT (0.1-4.0 Hz) peak "+cad.peak_hz+" Hz ("+cad.band+")",12,18);
+  var pad=12,w=c.width-24,h=c.height-24,n=cad.bins_hz.length,bw=Math.floor(w/n);
+  var segH=6,gap=2;
+  cad.bins_hz.forEach(function(hz,i){
+    var bh=Math.round((cad.mags[i]/maxM)*h);
+    var segs=Math.max(1,Math.floor(bh/(segH+gap)));
+    var col=(hz>=0.8&&hz<=2.5)?css("--hi"):css("--ink");
+    ctx.fillStyle=col;
+    for(var s=0;s<segs;s++){ctx.fillRect(pad+i*bw,c.height-pad-(s+1)*(segH+gap),Math.max(3,bw-3),segH);}
+  });
 }
 function drawEnergy(base,act){
   var c=document.getElementById("energyCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle="#070b16";ctx.fillRect(0,0,c.width,c.height);
-  if(!base||!base.channels){ctx.fillStyle="#64748b";ctx.fillText("Load 2.4 GHz sweep JSON (--energy-json)",16,30);return;}
-  var chs=base.channels,pad=30,w=c.width-44,h=c.height-44,slot=w/chs.length;
-  [[0,4,"rgba(59,130,246,.14)","Wi-Fi 1"],[5,9,"rgba(34,197,94,.14)","Wi-Fi 6"],[10,14,"rgba(239,68,68,.14)","Wi-Fi 11"]].forEach(function(b){
-    ctx.fillStyle=b[2];ctx.fillRect(pad+b[0]*slot,14,(b[1]-b[0])*slot,h);ctx.fillStyle="#94a3b8";ctx.font="10px monospace";ctx.fillText(b[3],pad+b[0]*slot+6,26);});
+  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
+  drawGrid(ctx,c.width,c.height,8,4);
+  if(!base||!base.channels){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("LOAD --energy-json",12,24);return;}
+  var chs=base.channels,padL=14,padR=14,padT=24,padB=22,w=c.width-padL-padR,h=c.height-padT-padB,slot=w/chs.length;
+  [[0,4,"WIFI 1"],[5,9,"WIFI 6"],[10,14,"WIFI 11"]].forEach(function(b){
+    var x0=Math.round(padL+b[0]*slot),x1=Math.round(padL+b[1]*slot)-2;
+    ctx.strokeStyle=css("--dim");ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x0,16);ctx.lineTo(x0,12);ctx.lineTo(x1,12);ctx.lineTo(x1,16);ctx.stroke();
+    ctx.fillStyle=css("--dim");ctx.font="10px monospace";ctx.fillText(b[2],x0+4,10);
+  });
   var actMap={};if(act&&act.channels)act.channels.forEach(function(r){actMap[r.channel]=r;});
-  var maxPct=35;chs.forEach(function(r){if(r.elevated_pct>maxPct)maxPct=r.elevated_pct*1.1;});
-  if(act&&act.channels)act.channels.forEach(function(r){if(r.elevated_pct>maxPct)maxPct=r.elevated_pct*1.1;});
-  chs.forEach(function(r,i){var x=pad+i*slot+3,bh=(r.elevated_pct/maxPct)*(h-18);
-    ctx.fillStyle="#3b82f6";ctx.fillRect(x,14+h-bh,act?slot*0.38:slot*0.72,bh);
-    if(act&&actMap[r.channel]){var ah=(actMap[r.channel].elevated_pct/maxPct)*(h-18);ctx.fillStyle="#ef4444";ctx.fillRect(x+slot*0.4,14+h-ah,slot*0.38,ah);}
-    ctx.fillStyle="#cbd5e1";ctx.font="10px monospace";ctx.fillText(String(r.channel),x+2,c.height-12);});
+  var maxPct=35;chs.forEach(function(r){if(r.elevated_pct>maxPct)maxPct=r.elevated_pct*1.12;});
+  if(act&&act.channels)act.channels.forEach(function(r){if(r.elevated_pct>maxPct)maxPct=r.elevated_pct*1.12;});
+  chs.forEach(function(r,i){
+    var x=Math.round(padL+i*slot+2),bw=act?Math.max(4,Math.floor(slot*0.38)):Math.max(6,Math.floor(slot*0.68));
+    var bh=Math.round((r.elevated_pct/maxPct)*h);
+    ctx.fillStyle=css("--ink");ctx.fillRect(x,padT+h-bh,bw,bh);
+    if(act&&actMap[r.channel]){
+      var ah=Math.round((actMap[r.channel].elevated_pct/maxPct)*h);
+      ctx.fillStyle=css("--hi");ctx.fillRect(x+bw+1,padT+h-ah,bw,ah);
+    }
+    ctx.fillStyle=css("--ink");ctx.font="10px monospace";ctx.fillText(String(r.channel),x+1,c.height-6);
+  });
   var clips=chs.reduce(function(a,r){return a+(r.clipped||0);},0);
-  document.getElementById("eMeta").textContent="gain="+(base.gain_index!=null?base.gain_index:"?")+" · "+clips+" clipped"+(act?" · blue=base red=active":"");
+  document.getElementById("eMeta").textContent="GAIN "+(base.gain_index!=null?base.gain_index:"?")+" · "+clips+" CLIP";
 }
 function drawSubg(scan){
   var c=document.getElementById("subgCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle="#070b16";ctx.fillRect(0,0,c.width,c.height);
-  if(!scan||!scan.channels){ctx.fillStyle="#64748b";ctx.fillText("Load CC1101 scan JSON (--subg-json)",16,30);return;}
-  var chs=scan.channels,pad=36,w=c.width-50,h=c.height-42,lo=-105,hi=-60;
-  function yAt(v){return 14+h-((Math.max(lo,Math.min(hi,v))-lo)/(hi-lo))*h;}
-  function xAt(i){return pad+(i/Math.max(1,chs.length-1))*w;}
-  var yf=yAt(scan.band_median_dbm);ctx.strokeStyle="#475569";ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(pad,yf);ctx.lineTo(pad+w,yf);ctx.stroke();ctx.setLineDash([]);
-  ctx.strokeStyle="#38bdf8";ctx.lineWidth=1.5;ctx.beginPath();chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.median);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
-  ctx.strokeStyle="#f97316";ctx.lineWidth=1.8;ctx.beginPath();chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.max);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
-  ctx.fillStyle="#94a3b8";ctx.font="10px monospace";ctx.fillText(chs[0].mhz.toFixed(2)+" MHz",pad,c.height-10);ctx.fillText(chs[chs.length-1].mhz.toFixed(2)+" MHz",pad+w-64,c.height-10);
+  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
+  drawGrid(ctx,c.width,c.height,8,4);
+  if(!scan||!scan.channels){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("LOAD --subg-json",12,24);return;}
+  var chs=scan.channels,pad=14,w=c.width-28,h=c.height-28,lo=-104,hi=-62;
+  function yAt(v){return Math.round(pad+h-((Math.max(lo,Math.min(hi,v))-lo)/(hi-lo))*h);}
+  function xAt(i){return Math.round(pad+(i/Math.max(1,chs.length-1))*w);}
+  var yf=yAt(scan.band_median_dbm)+0.5;
+  ctx.strokeStyle=css("--dim");ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(pad,yf);ctx.lineTo(pad+w,yf);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle=css("--shade1");ctx.beginPath();
+  chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.max);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+  ctx.lineTo(xAt(chs.length-1),yf);ctx.lineTo(xAt(0),yf);ctx.closePath();ctx.fill();
+  ctx.strokeStyle=css("--dim");ctx.lineWidth=2;ctx.beginPath();
+  chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.median);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
+  ctx.strokeStyle=css("--ink");ctx.lineWidth=2;ctx.beginPath();
+  chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.max);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
   var top=(scan.top_peaks&&scan.top_peaks[0])||null;
-  document.getElementById("sMeta").textContent="floor "+scan.band_median_dbm+" dBm"+(top?" · peak "+top.mhz+" MHz ("+top.max+" dBm)":"");
+  if(top){
+    var ti=chs.findIndex(function(r){return r.mhz===top.mhz;});
+    if(ti>=0){ctx.fillStyle=css("--hi");ctx.fillRect(xAt(ti)-3,yAt(top.max)-3,7,7);}
+  }
+  document.getElementById("sLo").textContent=chs[0].mhz.toFixed(2)+" MHZ";
+  document.getElementById("sHi").textContent=chs[chs.length-1].mhz.toFixed(2)+" MHZ";
+  document.getElementById("sMeta").textContent="FLOOR "+scan.band_median_dbm+" DBM"+(top?" · PK "+top.mhz+" ("+top.max+")":"");
 }
+function pad2(n){return n<10?"0"+n:String(n);}
 function render(st){
-  document.getElementById("srcPill").textContent="source: "+st.source;
-  document.getElementById("ratePill").textContent=(st.rate_hz||0).toFixed(1)+" Hz";
-  var sp=document.getElementById("statePill");
-  if(!st.calibrated){sp.textContent="CALIBRATING";sp.className="pill";}
-  else if(st.latest&&st.latest.motion){sp.textContent="MOVEMENT";sp.className="pill motion";}
-  else{sp.textContent="QUIET";sp.className="pill ok";}
-  document.getElementById("evCount").textContent=st.latest?st.latest.events:0;
-  document.getElementById("thrVal").textContent=st.threshold!=null?st.threshold:"--";
+  LAST_ST=st;
+  document.getElementById("srcTag").textContent=String(st.source||"--").toUpperCase();
+  document.getElementById("rateTag").textContent=(st.rate_hz||0).toFixed(1)+" HZ";
+  var sp=document.getElementById("stateTag"),led=document.getElementById("led");
+  if(!st.calibrated){sp.textContent="CAL";sp.className="tag";led.className="led";}
+  else if(st.latest&&st.latest.motion){sp.textContent="MOTION";sp.className="tag hot";led.className="led hot";}
+  else{sp.textContent="QUIET";sp.className="tag inv";led.className="led";}
+  var ev=st.latest?st.latest.events:0;
+  if(ev>LAST_EV){bleep(660,70);LAST_EV=ev;}
+  document.getElementById("evCount").textContent=pad2(ev);
+  document.getElementById("thrVal").textContent=st.threshold!=null?st.threshold.toFixed(4):"--";
   document.getElementById("curScore").textContent=st.latest?st.latest.score.toFixed(4):"--";
-  document.getElementById("cadPeak").textContent=st.cadence?(st.cadence.peak_hz+" Hz ("+st.cadence.band+")"):"--";
-  document.getElementById("markCount").textContent=(st.marks||[]).length;
-  document.getElementById("csiMeta").textContent=st.total_packets+" packets · "+(st.calibrated?"locked":"warming up");
+  document.getElementById("cadPeak").textContent=st.cadence?(st.cadence.peak_hz.toFixed(2)+" HZ"):"--";
+  document.getElementById("markCount").textContent=pad2((st.marks||[]).length);
+  document.getElementById("csiMeta").textContent=st.total_packets+" PKTS · "+(st.calibrated?"LOCKED":"WARMUP");
   drawHeatmap(st.heatmap);drawTrace(st.scores,st.threshold);drawCadence(st.cadence);
   drawEnergy(st.energy_base,st.energy_active);drawSubg(st.subg_scan);
 }
 async function poll(){try{var r=await fetch("/api/state");render(await r.json());}catch(e){}}
-async function markWalk(){await fetch("/api/mark",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:"walk-through"})});poll();}
+async function markWalk(){bleep(1040,45);await fetch("/api/mark",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:"walk-through"})});poll();}
 poll();setInterval(poll,350);
 </script></body></html>"""
 
