@@ -1,0 +1,37 @@
+name: Check
+
+on:
+  push:
+    branches: [main, "release/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host-and-firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check the host tools and build from the source distribution
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install '.[dev]'
+          make check-python test-host dist
+      - name: Exercise the installed wheel outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/installed"
+          "$RUNNER_TEMP/installed/bin/python" -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          installed/bin/esp-sideband capabilities
+          installed/bin/esp-sideband csi-live --help
+          installed/bin/esp-sideband adsb-demo demo.cap20
+          installed/bin/esp-sideband adsb-iq demo.cap20 | grep '"crc": "ok"'
+      - name: Test Rust and verify both Nordic images
+        run: make toolchain test-firmware firmware firmware-lora

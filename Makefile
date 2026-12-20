@@ -28,6 +28,14 @@ test-host:
 
 test: test-host test-firmware
 
+.PHONY: check-python dist
+check-python:
+	$(PYTHON) -m ruff check esp_sideband tests tools
+	$(PYTHON) -m ruff format --check esp_sideband tests tools
+
+dist:
+	$(PYTHON) -m build
+
 .PHONY: usb-helper
 usb-helper:
 	mkdir -p build

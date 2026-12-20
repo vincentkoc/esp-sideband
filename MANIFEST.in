@@ -1,0 +1,7 @@
+include Makefile requirements.txt
+include docs/*.md
+include host/usb_identity.c tools/check_image.py
+include firmware/.cargo/config.toml firmware/Cargo.toml firmware/Cargo.lock firmware/build.rs firmware/memory.x
+recursive-include firmware/src *.rs
+include firmware-c6-csi/CMakeLists.txt firmware-c6-csi/README.md firmware-c6-csi/sdkconfig.defaults
+include firmware-c6-csi/main/CMakeLists.txt firmware-c6-csi/main/main.c
