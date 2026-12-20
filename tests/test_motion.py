@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import numpy as np
-from wavedeck import cap20, motion, wifi_csi
+from esp_sideband import cap20, motion, wifi_csi
 
 
 def packet(index, shift=0, gain=1, mac='02:00:00:00:00:01'):

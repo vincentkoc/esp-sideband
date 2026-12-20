@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .cap20 import MAX_SAMPLES
 
-# Synthetic identification message: zero address, test callsign WAVEDECK.
+# Synthetic identification message: zero address, test callsign SIDEBAND.
 LAB_FRAME = bytes.fromhex("8d000000085c15851050cbb850ba")
 PREAMBLE = (0, 2, 7, 9)
 FRAME_SAMPLES = 16 + 2 * 112

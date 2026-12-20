@@ -11,7 +11,7 @@ use panic_halt as _;
 use usb_device::class_prelude::UsbBusAllocator;
 use usb_device::prelude::*;
 use usbd_serial::SerialPort;
-use wavedeck::{Command, Line};
+use esp_sideband::{Command, Line};
 
 #[cfg(feature = "sx1262")]
 mod sx1262_board;
@@ -22,7 +22,7 @@ fn main() -> ! {
     let clocks = Clocks::new(board.CLOCK).enable_ext_hfosc();
     let bus = UsbBusAllocator::new(Usbd::new(UsbPeripheral::new(board.USBD, &clocks)));
     let mut serial = SerialPort::new(&bus);
-    let strings = StringDescriptors::default().product("WaveDeck XIAO Sense");
+    let strings = StringDescriptors::default().product("ESP-Sideband XIAO Sense");
     let mut usb = UsbDeviceBuilder::new(&bus, UsbVidPid(0x2886, 0x8045))
         .strings(&[strings])
         .unwrap()
@@ -55,26 +55,26 @@ fn main() -> ! {
             if let Some(command) = line.push(byte[0]) {
                 pending = match command {
                     #[cfg(feature = "sx1262")]
-                    Command::Caps => b"WD/1 USB LORA=SX1262_RX RF=IDLE\n",
+                    Command::Caps => b"SB/1 USB LORA=SX1262_RX RF=IDLE\n",
                     #[cfg(not(feature = "sx1262"))]
-                    Command::Caps => b"WD/1 USB LORA=NONE RF=IDLE\n",
-                    Command::Ping => b"WD/1 PONG\n",
+                    Command::Caps => b"SB/1 USB LORA=NONE RF=IDLE\n",
+                    Command::Ping => b"SB/1 PONG\n",
                     #[cfg(feature = "sx1262")]
                     Command::ReceiveLabPacket => {
-                        use wavedeck::lora::{receive, Outcome};
+                        use esp_sideband::lora::{receive, Outcome};
                         match receive(&mut radio, || {
                             usb.poll(&mut [&mut serial]);
                             usb.state() == UsbDeviceState::Configured && serial.dtr()
                         }) {
-                            Ok(Outcome::Match) => b"WD/1 LAB MATCH\n",
-                            Ok(Outcome::Miss) => b"WD/1 LAB MISS\n",
-                            Ok(Outcome::Timeout) => b"WD/1 LAB TIMEOUT\n",
-                            Err(_) => b"WD/1 ERR RADIO\n",
+                            Ok(Outcome::Match) => b"SB/1 LAB MATCH\n",
+                            Ok(Outcome::Miss) => b"SB/1 LAB MISS\n",
+                            Ok(Outcome::Timeout) => b"SB/1 LAB TIMEOUT\n",
+                            Err(_) => b"SB/1 ERR RADIO\n",
                         }
                     }
                     #[cfg(not(feature = "sx1262"))]
-                    Command::ReceiveLabPacket => b"WD/1 ERR NO_RADIO\n",
-                    Command::Invalid => b"WD/1 ERR COMMAND\n",
+                    Command::ReceiveLabPacket => b"SB/1 ERR NO_RADIO\n",
+                    Command::Invalid => b"SB/1 ERR COMMAND\n",
                 };
             }
         }

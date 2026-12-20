@@ -22,7 +22,7 @@ pub enum Outcome {
     Timeout,
 }
 
-const MARKER: &[u8; 8] = b"WAVEDECK";
+const MARKER: &[u8; 8] = b"SIDEBAND";
 const FREQUENCY_WORD: u32 = ((915_000_000_u64 << 25) / 32_000_000) as u32;
 const RX_DONE: u16 = 1 << 1;
 const HEADER_ERR: u16 = 1 << 5;

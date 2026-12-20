@@ -1,7 +1,7 @@
 # Aircraft and ship message counts
 
-Run from the repository root with Python 3.12+. `wavedeck.airsea` reads decoder
-text on stdin, not IQ. It uses only the standard library and the WaveDeck DF17
+Run from the repository root with Python 3.12+. `esp_sideband.airsea` reads decoder
+text on stdin, not IQ. It uses only the standard library and the ESP-Sideband DF17
 verifier. It opens no radio, network socket or capture file. The external
 receiver handles tuning and demodulation; neither the Nordic board nor the
 SX1262 is the receiver for these modes.
@@ -11,8 +11,8 @@ SX1262 is the receiver for these modes.
 These are synthetic records, not observations:
 
 ```sh
-printf '%s\n' '*8d000000085c15851050cbb850ba;' | python3 -m wavedeck.airsea adsb
-printf '%s\n' '!AIVDM,1,1,,A,1000000000000000000000000000,0*27' | python3 -m wavedeck.airsea ais
+printf '%s\n' '*8d000000085c15851050cbb850ba;' | python3 -m esp_sideband.airsea adsb
+printf '%s\n' '!AIVDM,1,1,,A,1000000000000000000000000000,0*27' | python3 -m esp_sideband.airsea ais
 ```
 
 The second command prints `{"accepted": 1, "mode": "ais", "rejected": 0, "types": {"1": 1}}`.
@@ -21,7 +21,7 @@ rejected lines. The limit is not a timeout. Exit status is 0 for at least one
 accepted record, 1 for none. Counts are messages, **not unique aircraft or
 ships**. Repeats count again. Output excludes payloads, addresses, positions,
 callsigns and timestamps. Keep decoder diagnostics separate from the pipe;
-WaveDeck cannot control the decoder's logs or network settings.
+ESP-Sideband cannot control the decoder's logs or network settings.
 
 ## Switch one RTL-SDR between modes
 
@@ -32,7 +32,7 @@ These are setup examples, not hardware-tested commands.
 1. Connect a 1090 MHz antenna and use a dump1090 build with raw AVR stdout:
 
    ```sh
-   dump1090 --raw | python3 -m wavedeck.airsea adsb --limit 100
+   dump1090 --raw | python3 -m esp_sideband.airsea adsb --limit 100
    ```
 
    A readsb AVR text stream works too. Binary Beast, SBS and JSON are not AVR.
@@ -43,11 +43,11 @@ These are setup examples, not hardware-tested commands.
    rtl_ais builds where `-L` means **stdout only, no UDP**:
 
    ```sh
-   rtl_ais -L | python3 -m wavedeck.airsea ais --limit 100
+   rtl_ais -L | python3 -m esp_sideband.airsea ais --limit 100
    ```
 
    If the build does not offer that mode, use an existing NMEA text fixture
-   instead: `python3 -m wavedeck.airsea ais < sample.nmea`.
+   instead: `python3 -m esp_sideband.airsea ais < sample.nmea`.
 3. Stop that decoder before switching back. One tuner cannot cover both bands
    simultaneously.
 

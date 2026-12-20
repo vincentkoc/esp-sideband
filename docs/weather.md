@@ -3,8 +3,8 @@
 Run from the repository root. Replay uses only the Python standard library.
 
 ```sh
-python3 -m wavedeck.weather --pulses nexus.txt
-python3 -m wavedeck.weather --pulses rubicson.txt --include-rubicson
+python3 -m esp_sideband.weather --pulses nexus.txt
+python3 -m esp_sideband.weather --pulses rubicson.txt --include-rubicson
 python3 -m unittest discover -s tests -p test_weather.py
 ```
 
@@ -17,7 +17,7 @@ thermometer-only example without a file:
 ```sh
 python3 -c 'for _ in range(3):
     for bit in format(0xb780f9f00, "036b"): print(500, 1000 + 1000 * int(bit))
-    print(500, 4000)' | python3 -m wavedeck.weather --pulses /dev/stdin
+    print(500, 4000)' | python3 -m esp_sideband.weather --pulses /dev/stdin
 ```
 
 Expect one Nexus-T reading: ID 183, channel 1, battery OK, 24.9 °C. Humidity
@@ -32,8 +32,8 @@ Python binding is required only here. Do not run alongside another radio app;
 the advisory lock only protects cooperating clients.
 
 ```sh
-python3 -m wavedeck.weather --scan-band --start-mhz 433.05 --stop-mhz 434.79 --step-mhz 0.05
-python3 -m wavedeck.weather --listen 70 --auto-threshold --margin-db 12 --include-rubicson
+python3 -m esp_sideband.weather --scan-band --start-mhz 433.05 --stop-mhz 434.79 --step-mhz 0.05
+python3 -m esp_sideband.weather --listen 70 --auto-threshold --margin-db 12 --include-rubicson
 ```
 
 `--scan-band` sweeps the selected sub-GHz range with a 58 kHz RX filter and

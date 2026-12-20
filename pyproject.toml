@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "esp-sideband"
+version = "0.1.0"
+description = "Multi-band pocket RF lab for ESP32-C6, XIAO nRF52840, Cardputer Zero CC1101, and external SDR inputs"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["numpy>=2.0", "matplotlib>=3.9"]
+
+[project.scripts]
+esp-sideband = "esp_sideband.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["esp_sideband*"]

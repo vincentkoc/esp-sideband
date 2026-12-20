@@ -7,7 +7,7 @@ use nrf52840_hal::{
     pac,
     spim::{Frequency, Pins, Spim, MODE_0},
 };
-use wavedeck::lora::{Fault, Link};
+use esp_sideband::lora::{Fault, Link};
 
 pub struct Radio {
     spi: Spim<pac::SPIM2>,

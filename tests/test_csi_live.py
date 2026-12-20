@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from wavedeck import csi_live
+from esp_sideband import csi_live
 from tests.test_motion import packet
 
 
@@ -22,7 +22,7 @@ class FakeSerial:
 
 class CsiLiveTest(unittest.TestCase):
     def test_handshake_channel_and_motion_summary(self):
-        lines = [b'WD/CSI PONG ch=11\n', b'OK CH 6\n']
+        lines = [b'SB/CSI PONG ch=11\n', b'OK CH 6\n']
         for i in range(1400):
             if i % 9 == 0:
                 lines.append(packet(i, mac='02:00:00:00:00:99').encode())
@@ -37,7 +37,7 @@ class CsiLiveTest(unittest.TestCase):
             det, rep = csi_live.stream_csi(ser, seconds=30.0, channel=6, lock_packets=20,
                                            graph=True, on_line=bars.append)
         self.assertEqual(ser.writes, [b'PING\n', b'CH 6\n'])
-        self.assertEqual(rep['pong'], 'WD/CSI PONG ch=11')
+        self.assertEqual(rep['pong'], 'SB/CSI PONG ch=11')
         self.assertEqual(rep['bad_lines'], 0)
         self.assertGreater(rep['other_link_packets_ignored'], 100)
         self.assertEqual(rep['motion_summary']['events'], 1)
@@ -51,5 +51,5 @@ class CsiLiveTest(unittest.TestCase):
             t[0] += 2.0
             return t[0]
         with patch.object(csi_live.time, 'monotonic', side_effect=fake_mono):
-            with self.assertRaisesRegex(ValueError, 'WD/CSI PONG'):
+            with self.assertRaisesRegex(ValueError, 'SB/CSI PONG'):
                 csi_live.stream_csi(ser, seconds=5.0)

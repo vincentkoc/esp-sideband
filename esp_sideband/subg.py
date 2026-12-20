@@ -206,7 +206,7 @@ def plot_band(report, output, title=None):
         ax.axvline(433.92, color='#16a34a', linestyle='--', linewidth=1.2, alpha=0.8, label='433.92 MHz ISM')
     ax.set_xlabel('Frequency (MHz)')
     ax.set_ylabel('CC1101 RSSI (dBm)')
-    ax.set_title(title or f"WaveDeck Sub-GHz Band Survey ({report['start_mhz']}–{report['stop_mhz']} MHz · CC1101)")
+    ax.set_title(title or f"ESP-Sideband Sub-GHz Band Survey ({report['start_mhz']}–{report['stop_mhz']} MHz · CC1101)")
     ax.grid(True, linestyle='--', alpha=0.35)
     ax.legend(loc='upper right', fontsize=8.5)
     fig.tight_layout()

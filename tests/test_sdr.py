@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from wavedeck import cap20, sdr
+from esp_sideband import cap20, sdr
 
 
 class Cap20(unittest.TestCase):

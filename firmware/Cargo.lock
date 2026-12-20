@@ -404,7 +404,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wavedeck"
+name = "esp-sideband"
 version = "0.1.0"
 dependencies = [
  "cortex-m",

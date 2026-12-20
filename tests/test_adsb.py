@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from wavedeck import adsb
+from esp_sideband import adsb
 
 
 class ADSB(unittest.TestCase):

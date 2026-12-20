@@ -1,5 +1,5 @@
 /*
- * WaveDeck receive-only passive Wi-Fi CSI sniffer for Seeed Studio XIAO ESP32-C6.
+ * ESP-Sideband receive-only passive Wi-Fi CSI sniffer for Seeed Studio XIAO ESP32-C6.
  * Never associates or transmits. Emits 15-field Espressif-compatible CSI_DATA CSV.
  */
 #include <stdio.h>
@@ -172,7 +172,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_csi_rx_cb(wifi_csi_rx_cb, NULL));
     ESP_ERROR_CHECK(esp_wifi_set_csi(true));
 
-    printf("WAVEDECK_C6_CSI_READY ch=%u\n", (unsigned)s_channel);
+    printf("ESP_SIDEBAND_C6_CSI_READY ch=%u\n", (unsigned)s_channel);
     fflush(stdout);
 
     char cmd[64];
@@ -180,7 +180,7 @@ void app_main(void)
         if (fgets(cmd, sizeof(cmd), stdin) != NULL) {
             int ch = 0;
             if (strncmp(cmd, "PING", 4) == 0) {
-                printf("WD/CSI PONG ch=%u\n", (unsigned)s_channel);
+                printf("SB/CSI PONG ch=%u\n", (unsigned)s_channel);
                 fflush(stdout);
             } else if (sscanf(cmd, "CH %d", &ch) == 1 && ch >= 1 && ch <= 13) {
                 if (esp_wifi_set_channel((uint8_t)ch, WIFI_SECOND_CHAN_NONE) == ESP_OK) {

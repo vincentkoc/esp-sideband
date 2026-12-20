@@ -1,4 +1,4 @@
-"""Bound USB-serial runner for WaveDeck C6 passive Wi-Fi CSI motion monitoring."""
+"""Bound USB-serial runner for ESP-Sideband C6 passive Wi-Fi CSI motion monitoring."""
 import argparse
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ from . import motion, sweep
 
 def stream_csi(serial_stream, seconds, channel=None, auto_lock=True, lock_packets=40,
                graph=False, on_line=None):
-    """Verify WD/CSI firmware, optionally set channel, and feed wavedeck.motion."""
+    """Verify SB/CSI firmware, optionally set channel, and feed esp_sideband.motion."""
     def send_expect(cmd, prefix):
         serial_stream.write((cmd + '\n').encode('ascii'))
         serial_stream.flush()
@@ -24,7 +24,7 @@ def stream_csi(serial_stream, seconds, channel=None, auto_lock=True, lock_packet
                 return line
         raise ValueError(f'firmware did not reply with {prefix!r} to {cmd!r}')
 
-    pong = send_expect('PING', 'WD/CSI PONG')
+    pong = send_expect('PING', 'SB/CSI PONG')
     if channel is not None:
         if not 1 <= channel <= 13:
             raise ValueError('channel must be 1..13')

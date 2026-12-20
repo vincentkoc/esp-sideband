@@ -4,7 +4,7 @@ import subprocess
 import sys
 import unittest
 
-from wavedeck import adsb, airsea
+from esp_sideband import adsb, airsea
 
 
 HEX = adsb.LAB_FRAME.hex().encode()
@@ -70,7 +70,7 @@ class AirSea(unittest.TestCase):
     def test_cli_only_emits_aggregates(self):
         for mode, data, status, accepted in [('adsb', AVR, 0, 1), ('ais', AIS, 0, 1),
                                              ('ais', b'', 1, 0)]:
-            result = subprocess.run([sys.executable, '-B', '-S', '-m', 'wavedeck.airsea', mode],
+            result = subprocess.run([sys.executable, '-B', '-S', '-m', 'esp_sideband.airsea', mode],
                                     input=b'private input\xff\n' + data, capture_output=True)
             self.assertEqual(result.returncode, status, result.stderr)
             self.assertEqual(result.stderr, b'')

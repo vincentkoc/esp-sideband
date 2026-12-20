@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import Mock
 import zlib
 import numpy as np
-from wavedeck import cap20, energy, sweep
+from esp_sideband import cap20, energy, sweep
 
 
 def tone(bin_number, dc=0, amp_hi=128):

@@ -59,9 +59,9 @@ int main(int argc, char **argv) {
     uint32_t vid, pid, location;
     if (!number(node, CFSTR("idVendor"), &vid) || !number(node, CFSTR("idProduct"), &pid) ||
         !number(node, CFSTR("locationID"), &location)) return 1;
-    int wavedeck = matches(node, CFSTR("USB Product Name"), "WaveDeck XIAO Sense");
+    int esp_sideband = matches(node, CFSTR("USB Product Name"), "ESP-Sideband XIAO Sense");
     IOObjectRelease(node);
     printf("%04" PRIx32 " %04" PRIx32 " 0x%08" PRIx32 " %" PRIu64 " %d\n",
-            vid, pid, location, entry_id, wavedeck);
+            vid, pid, location, entry_id, esp_sideband);
     return 0;
 }

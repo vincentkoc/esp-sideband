@@ -1,4 +1,4 @@
-"""WaveDeck command line. Offline operations never select a device."""
+"""ESP-Sideband command line. Offline operations never select a device."""
 
 import argparse
 import json
@@ -13,7 +13,7 @@ def write_new(path, payload):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="wavedeck")
+    parser = argparse.ArgumentParser(prog="esp-sideband")
     commands = parser.add_subparsers(dest="action", required=True)
     tone = commands.add_parser("tone", help="write a synthetic two-tone CAP20 burst")
     tone.add_argument("output", type=Path)
@@ -61,7 +61,7 @@ def main(argv=None):
             result = device.device_command(binding, args.operation)
         print(json.dumps(result))
     except (OSError, ValueError) as exc:
-        parser.exit(2, f"wavedeck: {exc}\n")
+        parser.exit(2, f"esp-sideband: {exc}\n")
 
 
 if __name__ == "__main__":

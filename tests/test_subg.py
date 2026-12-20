@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from wavedeck import subg, weather
+from esp_sideband import subg, weather
 from tests.test_weather import FakeSPI, row as nexus_row
 
 

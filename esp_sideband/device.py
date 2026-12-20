@@ -15,8 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 USB_IDS = ("2886", "8045")
 PORT = re.compile(r"/dev/cu\.usbmodem[A-Za-z0-9]+")
-CAPS = {b"WD/1 USB LORA=NONE RF=IDLE": "none",
-        b"WD/1 USB LORA=SX1262_RX RF=IDLE": "external-sx1262-rx"}
+CAPS = {b"SB/1 USB LORA=NONE RF=IDLE": "none",
+        b"SB/1 USB LORA=SX1262_RX RF=IDLE": "external-sx1262-rx"}
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,7 @@ def exchange(fd, command):
         if not byte:
             break
         reply.extend(byte)
-    raise ValueError("missing or invalid WaveDeck response")
+    raise ValueError("missing or invalid ESP-Sideband response")
 
 
 def device_command(binding, action):
@@ -134,7 +134,7 @@ def device_command(binding, action):
     if action == "select":
         return {"selected": "xiao-nrf52840-sense", "transport": "usb", "opened": False}
     if not key[1]:
-        raise ValueError("bound board is not running WaveDeck USB firmware")
+        raise ValueError("bound board is not running ESP-Sideband USB firmware")
     if action not in ("caps", "lora-rx"):
         raise ValueError("unknown device action")
     fd = os.open(binding.port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK | os.O_NOFOLLOW)
@@ -152,14 +152,14 @@ def device_command(binding, action):
         fcntl.ioctl(fd, termios.TIOCMBIS, struct.pack("i", termios.TIOCM_DTR))
         capability = CAPS.get(exchange(fd, b"CAPS?"))
         if capability is None:
-            raise ValueError("unrecognized WaveDeck capability response")
+            raise ValueError("unrecognized ESP-Sideband capability response")
         if action == "caps":
             return {"protocol": 1, "transport": "usb", "lora_profile": capability, "rf": "idle"}
         if capability != "external-sx1262-rx":
             raise ValueError("external SX1262 profile required")
         response = exchange(fd, b"LORA RX")
-        results = {b"WD/1 LAB MATCH": "match", b"WD/1 LAB MISS": "no-match",
-                   b"WD/1 LAB TIMEOUT": "timeout"}
+        results = {b"SB/1 LAB MATCH": "match", b"SB/1 LAB MISS": "no-match",
+                   b"SB/1 LAB TIMEOUT": "timeout"}
         if response not in results:
             raise ValueError("external radio unavailable or invalid response")
         return {"lab_packet": results[response]}

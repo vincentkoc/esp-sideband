@@ -2,7 +2,7 @@ from collections import Counter
 import unittest
 from unittest.mock import patch
 
-from wavedeck import weather
+from esp_sideband import weather
 
 
 def row(word, extra=''):

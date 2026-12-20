@@ -143,7 +143,7 @@ def plot(report, output, compare_report=None, title=None):
     gain_note = f"gain={report['gain_index']}" if 'gain_index' in report else 'fixed gain'
     total_clip = sum(clips)
     clip_note = f"{total_clip} clipped" if total_clip else '0 clipped'
-    ax1.set_title(title or f"WaveDeck 2.4 GHz Energy Map (XIAO ESP32-C6 · {gain_note} · {clip_note})")
+    ax1.set_title(title or f"ESP-Sideband 2.4 GHz Energy Map (XIAO ESP32-C6 · {gain_note} · {clip_note})")
     ax1.legend(loc='lower left', fontsize=8.5)
 
     x = np.array(chs, dtype=float)

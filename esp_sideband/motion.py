@@ -179,7 +179,7 @@ def plot_trace(detector, output, title=None):
         ax.axvline(et, color='#f97316', alpha=0.55, linewidth=1.2)
     ax.set_xlabel('Elapsed time since calibration (s)')
     ax.set_ylabel('Normalized CSI distance')
-    ax.set_title(title or f'WaveDeck Wi-Fi CSI Motion Monitor ({detector.events} events · {detector.packets} packets)')
+    ax.set_title(title or f'ESP-Sideband Wi-Fi CSI Motion Monitor ({detector.events} events · {detector.packets} packets)')
     ax.grid(True, linestyle='--', alpha=0.35)
     ax.legend(loc='upper right', fontsize=8.5)
     fig.tight_layout()

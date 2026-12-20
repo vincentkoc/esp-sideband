@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from wavedeck import device
+from esp_sideband import device
 
 
 class Selection(unittest.TestCase):
@@ -88,9 +88,9 @@ class Selection(unittest.TestCase):
                 device.device_command(self.binding, "caps")
             opened.assert_not_called()
 
-    @patch("wavedeck.device.check_holders")
-    @patch("wavedeck.device.nodes")
-    @patch("wavedeck.device.registry")
+    @patch("esp_sideband.device.check_holders")
+    @patch("esp_sideband.device.nodes")
+    @patch("esp_sideband.device.registry")
     def test_replacement_aborts_before_serial_data(self, registry, nodes, holders):
         import fcntl
         registry.side_effect = [(b"1", True), (b"2", True)]
@@ -104,7 +104,7 @@ class Selection(unittest.TestCase):
             exchange.assert_not_called()
 
     def test_command_wire_roundtrip_and_truncation(self):
-        for response in (b"WD/1 PONG\n", b"truncated"):
+        for response in (b"SB/1 PONG\n", b"truncated"):
             with self.subTest(response=response):
                 client, peer = socket.socketpair()
                 with client, peer:
@@ -135,9 +135,9 @@ class Selection(unittest.TestCase):
         import pty
         import termios
         for action, caps, expected in (
-            ("caps", b"WD/1 USB LORA=NONE RF=IDLE", "none"),
-            ("lora-rx", b"WD/1 USB LORA=SX1262_RX RF=IDLE", "match"),
-            ("lora-rx", b"WD/1 USB LORA=NONE RF=IDLE", None),
+            ("caps", b"SB/1 USB LORA=NONE RF=IDLE", "none"),
+            ("lora-rx", b"SB/1 USB LORA=SX1262_RX RF=IDLE", "match"),
+            ("lora-rx", b"SB/1 USB LORA=NONE RF=IDLE", None),
             ("caps", b"UNKNOWN", None),
         ):
             with self.subTest(action=action, caps=caps):
@@ -148,7 +148,7 @@ class Selection(unittest.TestCase):
                 requests = []
                 def serve():
                     from select import select
-                    for reply in (caps, b"WD/1 LAB MATCH"):
+                    for reply in (caps, b"SB/1 LAB MATCH"):
                         if not select([master], [], [], 1)[0]:
                             return
                         cmd = os.read(master, 64)
