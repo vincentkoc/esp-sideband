@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from contextlib import closing, contextmanager
 import json
+import math
 import signal
 import statistics
 import time
@@ -218,9 +219,11 @@ def _measure_floor(read, duration_s, stopped):
 
 def scan_band(start_mhz=433.05, stop_mhz=434.79, step_mhz=0.05, dwell_ms=40, spi=None):
     """Receive-only CC1101 RSSI survey across a sub-GHz band."""
-    if not (300.0 <= start_mhz < stop_mhz <= 928.0) or step_mhz <= 0 or not (5 <= dwell_ms <= 500):
+    if (not 300.0 <= start_mhz < stop_mhz <= 928.0
+            or not math.isfinite(step_mhz) or step_mhz < 0.001 or not 5 <= dwell_ms <= 500):
         raise ValueError('invalid band scan parameters')
-    steps = int(round((stop_mhz - start_mhz) / step_mhz)) + 1
+    # Count whole intervals only. Rounding the ratio can tune past the requested stop.
+    steps = math.floor((stop_mhz - start_mhz) / step_mhz + 1e-9) + 1
     if steps > 200:
         raise ValueError('too many frequency steps (max 200)')
 
@@ -228,7 +231,7 @@ def scan_band(start_mhz=433.05, stop_mhz=434.79, step_mhz=0.05, dwell_ms=40, spi
         # 58 kHz RX bandwidth (MDMCFG4=0xF7) gives sharper frequency resolution.
         rows = []
         for idx in range(steps):
-            mhz = round(start_mhz + idx * step_mhz, 3)
+            mhz = min(stop_mhz, max(start_mhz, round(start_mhz + idx * step_mhz, 3)))
             hist = Counter()
             with _receiver(dev, freq_mhz=mhz, bw_reg=0xF7) as read:
                 deadline = time.monotonic_ns() + dwell_ms * 1_000_000

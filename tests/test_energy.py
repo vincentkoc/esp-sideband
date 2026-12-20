@@ -24,6 +24,20 @@ def burst(seed, clipped=False):
 
 
 class EnergyTest(unittest.TestCase):
+    def test_comparison_aligns_reordered_channels_and_rejects_grid_drift(self):
+        base = energy.summarize((mhz, tone(8)) for mhz in energy.CENTERS)
+        active = {"channels": list(reversed(base["channels"]))}
+        self.assertEqual(energy._aligned_channels(base, active), base["channels"])
+        for bad in ({"channel": 11}, {"mhz": 2405}):
+            invalid = {"channels": [{**active["channels"][0], **bad}, *active["channels"][1:]]}
+            with self.assertRaisesRegex(ValueError, "channel grids"):
+                energy.compare(base, invalid)
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "map.png"
+                with self.assertRaisesRegex(ValueError, "channel grids"):
+                    energy.plot(base, out, compare_report=invalid)
+                self.assertFalse(out.exists())
+
     def test_level_and_offset(self):
         for b in (8, -8):
             levels, clipped = energy.measure(tone(b, 60))

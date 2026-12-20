@@ -63,15 +63,23 @@ def summarize(bursts, margin=10):
     return {'margin_db': margin, 'window_us': 16, 'channels': rows}
 
 
+def _aligned_channels(baseline, active):
+    """Use the same (channel, center) pairs for numeric and plotted comparisons."""
+    base = baseline['channels']
+    act_by_ch = {r['channel']: r for r in active['channels']}
+    if (len(act_by_ch) != len(active['channels']) or len(base) != len(act_by_ch)
+            or {r['channel'] for r in base} != act_by_ch.keys()
+            or any(act_by_ch[r['channel']]['mhz'] != r['mhz'] for r in base)):
+        raise ValueError('reports have different channel grids')
+    return [act_by_ch[r['channel']] for r in base]
+
+
 def compare(baseline, active):
     """Diff two 2.4 GHz energy reports channel-by-channel."""
-    base_by_ch = {r['channel']: r for r in baseline['channels']}
-    act_by_ch = {r['channel']: r for r in active['channels']}
-    if set(base_by_ch) != set(act_by_ch):
-        raise ValueError('reports have different channel grids')
+    pairs = zip(baseline['channels'], _aligned_channels(baseline, active))
     rows = []
-    for ch in sorted(base_by_ch):
-        b, a = base_by_ch[ch], act_by_ch[ch]
+    for b, a in sorted(pairs, key=lambda pair: pair[0]['channel']):
+        ch = b['channel']
         rows.append(dict(
             channel=ch, mhz=b['mhz'], wifi=WIFI_OVERLAP.get(ch, ''),
             base_p95_dbfs=b['p95_dbfs'], active_p95_dbfs=a['p95_dbfs'],
@@ -115,6 +123,7 @@ def plot(report, output, compare_report=None, title=None):
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
+    active = _aligned_channels(report, compare_report) if compare_report is not None else []
     chs = [r['channel'] for r in report['channels']]
     p10 = [r['p10_dbfs'] for r in report['channels']]
     p95 = [r['p95_dbfs'] for r in report['channels']]
@@ -137,18 +146,18 @@ def plot(report, output, compare_report=None, title=None):
     ax1.plot(chs, p10, 'o--', color='#64748b', label='P10 floor (baseline)', linewidth=1.5)
     ax1.plot(chs, p95, 's-', color='#1d4ed8', label='P95 peak (baseline)', linewidth=2.0)
     if compare_report is not None:
-        cp95 = [r['p95_dbfs'] for r in compare_report['channels']]
+        cp95 = [r['p95_dbfs'] for r in active]
         ax1.plot(chs, cp95, '^-', color='#dc2626', label='P95 peak (active)', linewidth=2.0)
     ax1.set_ylabel('Central 2 MHz power (dBFS)')
     gain_note = f"gain={report['gain_index']}" if 'gain_index' in report else 'fixed gain'
-    total_clip = sum(clips)
+    total_clip = sum(clips) + sum(r.get('clipped', 0) for r in active)
     clip_note = f"{total_clip} clipped" if total_clip else '0 clipped'
     ax1.set_title(title or f"ESP-Sideband 2.4 GHz Energy Map (XIAO ESP32-C6 · {gain_note} · {clip_note})")
     ax1.legend(loc='lower left', fontsize=8.5)
 
     x = np.array(chs, dtype=float)
     if compare_report is not None:
-        celev = [r['elevated_pct'] for r in compare_report['channels']]
+        celev = [r['elevated_pct'] for r in active]
         ax2.bar(x - 0.18, elev, width=0.35, color='#2563eb', label='Baseline elevated %', zorder=2)
         ax2.bar(x + 0.18, celev, width=0.35, color='#dc2626', label='Active elevated %', zorder=2)
         ax2.legend(loc='upper left', fontsize=8.5)
@@ -163,7 +172,7 @@ def plot(report, output, compare_report=None, title=None):
     ax2.set_xlabel('IEEE 802.15.4 / Zigbee Channel (center MHz)')
     ax2.set_xticks(chs)
     ax2.set_xticklabels([f"{r['channel']}\n{r['mhz']}" for r in report['channels']], fontsize=8)
-    top = max(elev + ([r['elevated_pct'] for r in compare_report['channels']] if compare_report else [0]))
+    top = max(elev + [r['elevated_pct'] for r in active])
     ax2.set_ylim(0, max(30, top * 1.25))
 
     fig.tight_layout()

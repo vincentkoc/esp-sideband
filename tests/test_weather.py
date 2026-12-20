@@ -105,6 +105,15 @@ class FakeSPI:
 
 
 class Radio(unittest.TestCase):
+    def test_scan_never_rounds_up_past_stop(self):
+        with patch.object(weather.time, "monotonic_ns", side_effect=range(0, 10**10, 10**7)), \
+                patch.object(weather.time, "sleep", return_value=None):
+            report = weather.scan_band(433.05, 434.79, 0.05, dwell_ms=20, spi=FakeSPI())
+        self.assertEqual(report["channels"][-1]["mhz"], 434.75)
+        for step in (float("inf"), float("nan"), 0, 0.0001):
+            with self.assertRaises(ValueError):
+                weather.scan_band(step_mhz=step, spi=FakeSPI())
+
     def test_freq_regs(self):
         self.assertEqual(weather._freq_regs(433.92), (0x10, 0xB0, 0x71))
         with self.assertRaises(ValueError):
