@@ -1,19 +1,35 @@
+![A listener with a handheld radio looks up at a tower above the city at dusk](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/esp-sideband.jpg)
+
 # ESP-Sideband
 
-Explore radio signals from a laptop or a pocket Linux terminal. Start with the simulated Wi-Fi channel, replay a recording, or connect a receiver. The Python host does the analysis and plotting. Each firmware image serves one receiver profile.
+Turn a laptop or pocket Linux terminal into a radio lab, starting with a simulated Wi-Fi signal.
+
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB)](https://github.com/vincentkoc/esp-sideband/blob/main/pyproject.toml) [![Check](https://github.com/vincentkoc/esp-sideband/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/vincentkoc/esp-sideband/actions/workflows/check.yml) [![Sponsor vincentkoc](https://img.shields.io/badge/Sponsor-vincentkoc-b03b70)](https://github.com/sponsors/vincentkoc)
+
+**English** · [简体中文](https://github.com/vincentkoc/esp-sideband/blob/main/docs/i18n/README.zh-CN.md) · [日本語](https://github.com/vincentkoc/esp-sideband/blob/main/docs/i18n/README.ja.md) · [한국어](https://github.com/vincentkoc/esp-sideband/blob/main/docs/i18n/README.ko.md) · [Español](https://github.com/vincentkoc/esp-sideband/blob/main/docs/i18n/README.es.md) · [Français](https://github.com/vincentkoc/esp-sideband/blob/main/docs/i18n/README.fr.md) · [Deutsch](https://github.com/vincentkoc/esp-sideband/blob/main/docs/i18n/README.de.md) · [Русский](https://github.com/vincentkoc/esp-sideband/blob/main/docs/i18n/README.ru.md)
+
+What does a footstep look like on a Wi-Fi link? The demo simulates someone walking through the signal every eight seconds. The console plots how the link changes across individual frequencies and flags bursts of activity. With a receiver connected, you can compare 2.4 GHz channels, inspect 433 MHz signals or read weather sensors.
 
 ## Try it without a radio
 
-From the project root, use Python 3.12 or newer.
+Use Python 3.12 or newer. The first install downloads the Python dependencies. The demo runs locally without opening a radio.
 
 ```sh
+git clone https://github.com/vincentkoc/esp-sideband.git
+cd esp-sideband
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
 esp-sideband serve --demo --port 8765
 ```
 
-Open [the local console](http://127.0.0.1:8765/?band=csi). Give the synthetic stream about 11 seconds to calibrate. You'll see activity in bursts as the simulated link changes. Press **M** to mark an event and **0** to open the menu. Stop the server with Ctrl-C.
+Open the [Wi-Fi channel state information (CSI) view](http://127.0.0.1:8765/?band=csi). Allow about 11 seconds for calibration. Watch for the white line to cross the orange threshold as the display switches from **QUIET** to **MOTION**. Press **M** to mark a burst.
+
+![Simulated Wi-Fi activity: a bright band in the heatmap lines up with a rise in the white trace](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/csi-demo.png)
+
+Stop the server with **Ctrl-C**. If port `8765` is busy, choose another with `--port` and change the URL to match.
+
+### Other views
 
 For a terminal view, leave the server running and use a second terminal in the same directory.
 
@@ -25,7 +41,7 @@ For a separate browser window, run `esp-sideband app --demo --band csi`. Add `--
 
 ### Make a test signal
 
-These commands write new files. The first pair generates a two-tone recording and plots the spectrum. The last pair checks a synthetic Mode S frame. Look for `"crc": "ok"` in the result.
+Use a fresh `build/` directory for these files. The first two commands after `mkdir` generate a two-tone recording and plot its spectrum in `build/tone.png`. The last two generate and decode a synthetic Mode S frame. Look for `"crc": "ok"` in the result.
 
 ```sh
 mkdir -p build
@@ -39,33 +55,37 @@ Run `esp-sideband capabilities` to list the supported modes. It does no hardware
 
 ## Choose a receiver
 
+Choose the measurement first. The Python tools handle analysis and plotting. Each firmware image supports one receiver profile.
+
 | Task | Hardware and software | Start here |
 | --- | --- | --- |
-| Compare energy at 16 centers across 2.4 GHz | XIAO ESP32-C6 running the separate ESP-SDR burst image | [Sweep, compare and plot](docs/field.md) |
-| Measure changes in a Wi-Fi link | XIAO ESP32-C6 running the passive CSI image | [Build and stream CSI](firmware-c6-csi/README.md) |
-| Survey 433 MHz or read weather sensors | Linux handheld with a CC1101 on SPI0.1 | [Band scans and pulse replay](docs/weather.md) |
-| Count ADS-B and AIS messages | Text from an external decoder such as dump1090 or rtl_ais | [Air and sea feeds](docs/airsea.md) |
+| Compare energy at 16 centers across 2.4 GHz | XIAO ESP32-C6 running the separate ESP-SDR burst image | [Sweep, compare and plot](https://github.com/vincentkoc/esp-sideband/blob/main/docs/field.md) |
+| Measure changes in a Wi-Fi link | XIAO ESP32-C6 running the passive CSI image | [Build and stream CSI](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md) |
+| Survey 433 MHz or read weather sensors | Linux handheld with a CC1101 on SPI0.1 | [Band scans and pulse replay](https://github.com/vincentkoc/esp-sideband/blob/main/docs/weather.md) |
+| Count ADS-B and AIS messages | Text from an external decoder such as dump1090 or rtl_ais | [Air and sea feeds](https://github.com/vincentkoc/esp-sideband/blob/main/docs/airsea.md) |
 | Check for a fixed 915 MHz lab packet | XIAO nRF52840 Sense with an external SX1262 | [Nordic firmware](#nordic-firmware) |
 
 The two C6 images use different protocols. Choose one image at a time. For serial discovery and live C6 commands on macOS, install `python -m pip install '.[usb]'` and run `esp-sideband probe`. The inventory lists candidate serial ports and SPI device paths without opening them. Verify the physical board before selecting it. For local CC1101 access on Linux, install `python -m pip install '.[spi]'`.
 
 ## Save a session
 
-In the console, press **1–5** to switch bands, **R** to request a configured scan, **M** to add a mark and **0** to open the menu. Choose **Export session**. Replay the downloaded file with the following command.
+In the console, press **1–5** to switch bands, **R** to request a configured scan, **M** to add a mark and **0** to open the menu. Choose **Export session**, then stop the demo. In the activated environment, run this from the directory containing the download to reopen the summary:
 
 ```sh
 esp-sideband serve --bundle esp-sideband.bundle.json
 ```
 
-A bundle contains baseline and active energy reports, the latest sub-GHz scan, air and sea message counts, and marks. The radar groups message types into illustrative positions. It does not track aircraft or ships. Raw CSI, USB identity data and the full event feed stay out of the bundle. Mark labels are included, so keep them anonymous.
+A bundle is a summary, not a recording of the waveform. It can include baseline and active energy reports, the latest sub-GHz scan, air and sea message counts, and marks. The radar groups message types into illustrative positions. It does not track aircraft or ships. Raw CSI, USB identity data and the full event feed stay out of the bundle. Mark labels are included, so keep them anonymous.
 
-The server defaults to loopback. Keep it there. Anyone with access to the console can view its state and trigger configured actions. Keep raw CSI CSV, device bindings, USB inventory, receiver logs and flash backups private. The C6 CSV includes link MAC addresses.
+**Keep the console on localhost.** The server defaults to loopback. Anyone with access to the console can view its state and trigger configured actions. Keep raw CSI CSV, device bindings, USB inventory, receiver logs and flash backups private. The C6 CSV includes link MAC addresses.
 
 ## Nordic firmware
 
-`make firmware` builds the USB control image. `make firmware-lora` adds the fixed SX1262 receive profile for a 32 MHz crystal module with DIO2 RF switching. The [pin assignments](firmware/src/sx1262_board.rs) and [receive profile](firmware/src/lora.rs) are compiled into the image. Both targets check the ARM application slot before copying the ELF to `build/firmware/`.
+`make firmware` builds the USB control image. `make firmware-lora` adds the fixed SX1262 receive profile for a 32 MHz crystal module with DIO2 RF switching. The [pin assignments](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs) and [receive profile](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs) are compiled into the image. Both targets check the ARM application slot before copying the ELF to `build/firmware/`.
 
-Use a source checkout on macOS for the native USB helper. Run `make usb-helper`, then use an owner-only JSON file outside the checkout with exactly four string fields. Set `vid` to `2886`, `pid` to `8045`, `port` to the verified callout path and `location` to the physical USB location ID as `0x` followed by eight lowercase hexadecimal digits.
+### Verify the board on macOS
+
+Use a source checkout on macOS for the native USB helper. Run `make usb-helper`, then use an owner-only JSON file outside the checkout with exactly four string fields. Set `vid` to `2886`, `pid` to `8045`, `port` to the verified callout path and `location` to the physical USB location ID as `0x` followed by eight lowercase hexadecimal digits. The location ID must be nonzero. Set `BINDING` to the file path and `PORT` to the same verified port.
 
 ```sh
 python -m esp_sideband device select --binding "$BINDING" --port "$PORT"
@@ -76,7 +96,7 @@ python -m esp_sideband device caps --binding "$BINDING" --port "$PORT"
 
 ## Build and test
 
-Start in a clean checkout with the virtual environment active. The Rust targets need rustup. The ESP32-C6 build uses [ESP-IDF in Docker](firmware-c6-csi/README.md).
+Start in a clean checkout with the virtual environment active. The install and toolchain steps download dependencies. The Rust targets need rustup. The ESP32-C6 build uses [ESP-IDF in Docker](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md).
 
 ```sh
 python -m pip install '.[dev]'
