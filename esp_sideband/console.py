@@ -1,16 +1,38 @@
-"""Single-screen high-contrast OLED radio console for ESP-Sideband (desktop & 240x135 pocket screens)."""
+"""Single-screen high-contrast OLED radio console with SSE push, RX-only actions, and PWA support."""
 import argparse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
+import queue
+import shlex
 import subprocess
 import threading
 import time
 import numpy as np
 
 from . import motion
+
+ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    '<rect width="64" height="64" fill="#000000"/>'
+    '<rect x="4" y="4" width="56" height="56" fill="none" stroke="#2f3a35" stroke-width="2"/>'
+    '<rect x="10" y="10" width="6" height="6" fill="#3dff8b"/>'
+    '<polyline points="10,44 18,44 22,22 28,48 34,18 40,42 46,34 54,34" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"/>'
+    '<rect x="32" y="16" width="5" height="5" fill="#ff7a00"/>'
+    '</svg>'
+)
+
+MANIFEST_JSON = json.dumps({
+    "name": "ESP-Sideband",
+    "short_name": "Sideband",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#000000",
+    "theme_color": "#000000",
+    "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+})
 
 
 def cadence_spectrum(scores, sample_hz):
@@ -48,10 +70,11 @@ def cadence_spectrum(scores, sample_hz):
 
 
 class ConsoleState:
-    """Thread-safe radio state with one unified event feed (never stores MACs or raw payloads)."""
+    """Thread-safe radio state with SSE push and one unified event feed (no MACs or raw payloads)."""
     def __init__(self, energy_base=None, energy_active=None, subg_scan=None,
-                 airsea=None, lora=None, source_label="rx"):
+                 airsea=None, lora=None, source_label="rx", actions=None):
         self.lock = threading.Lock()
+        self.action_lock = threading.Lock()
         self.source_label = source_label
         self.energy_base = energy_base
         self.energy_active = energy_active
@@ -62,6 +85,9 @@ class ConsoleState:
             "sync_word": "0x1424", "marker": "SIDEBAND",
             "state": "IDLE", "matches": 0, "misses": 0, "timeouts": 0,
         }
+        self.csi_channel = 11
+        self.actions = dict(actions or {})
+        self.busy_action = None
         self.marks = []
         self.feed = deque(maxlen=40)
         self.detector = motion.Detector()
@@ -74,6 +100,8 @@ class ConsoleState:
         self.rate_hz = 0.0
         self.t0 = time.monotonic()
         self._last_motion = False
+        self._last_push = 0.0
+        self.subscribers = set()
         self._seed_feed()
 
     def _log(self, band, freq, metric, tag):
@@ -97,6 +125,103 @@ class ConsoleState:
             self._log("2.4G", f"{top_a['mhz']}.000 MHz", f"CH{top_a['channel']} {top_a['elevated_pct']:.1f}%", "ACTIVE")
         if self.airsea and self.airsea.get("frames", 0) > 0:
             self._log("AIR", "1090.000 MHz", f"{self.airsea['aircraft']} AC / {self.airsea['vessels']} VES", "DF17/AIS")
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=8)
+        with self.lock:
+            self.subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q):
+        with self.lock:
+            self.subscribers.discard(q)
+
+    def _notify_locked(self, force=False):
+        now = time.monotonic()
+        if not force and (now - self._last_push) < 0.08:
+            return
+        if not self.subscribers:
+            return
+        self._last_push = now
+        payload = json.dumps(self._snapshot_locked(), allow_nan=False)
+        for q in list(self.subscribers):
+            try:
+                q.put_nowait(payload)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(payload)
+                except queue.Empty:
+                    pass
+
+    def update_subg(self, scan):
+        with self.lock:
+            self.subg_scan = scan
+            if scan and scan.get("top_peaks"):
+                pk = scan["top_peaks"][0]
+                self._log("SUB-G", f"{pk['mhz']:.3f} MHz", f"{pk['max']:.1f} dBm", "SCAN")
+            self._notify_locked(force=True)
+
+    def update_energy(self, report, active=False):
+        with self.lock:
+            if active:
+                self.energy_active = report
+            else:
+                self.energy_base = report
+            if report and report.get("channels"):
+                top = max(report["channels"], key=lambda r: r["elevated_pct"])
+                self._log("2.4G", f"{top['mhz']}.000 MHz", f"CH{top['channel']} {top['elevated_pct']:.1f}%", "SWEEP")
+            self._notify_locked(force=True)
+
+    def set_csi_channel(self, channel):
+        if not (isinstance(channel, int) and 1 <= channel <= 13):
+            raise ValueError("channel must be 1..13")
+        fn = self.actions.get("channel")
+        if fn is not None:
+            fn(channel)
+        with self.lock:
+            self.csi_channel = channel
+            freq = 2407 + channel * 5
+            self._log("CSI", f"{freq}.000 MHz", f"CH {channel:02d}", "TUNE")
+            self._notify_locked(force=True)
+        return {"channel": channel, "freq_mhz": 2407 + channel * 5}
+
+    def trigger_action(self, name, params=None):
+        params = params or {}
+        if name == "mark":
+            return self.add_mark(params.get("label", "mark"))
+        if name == "clear-marks":
+            return self.clear_marks()
+        if name == "channel":
+            return self.set_csi_channel(int(params.get("channel", 0)))
+        if name not in ("scan-subg", "sweep-24g"):
+            raise ValueError(f"unknown action: {name}")
+        fn = self.actions.get(name)
+        if fn is None:
+            raise RuntimeError(f"{name} probe not configured")
+        if not self.action_lock.acquire(blocking=False):
+            raise BlockingIOError(f"busy running {self.busy_action}")
+        with self.lock:
+            self.busy_action = name
+            self._notify_locked(force=True)
+        def worker():
+            try:
+                res = fn()
+                if name == "scan-subg" and isinstance(res, dict):
+                    self.update_subg(res)
+                elif name == "sweep-24g" and isinstance(res, dict):
+                    self.update_energy(res, active=bool(params.get("active")))
+            except Exception as exc:
+                with self.lock:
+                    self._log("ERR", name.upper(), str(exc)[:36], "FAIL")
+                    self._notify_locked(force=True)
+            finally:
+                with self.lock:
+                    self.busy_action = None
+                    self._notify_locked(force=True)
+                self.action_lock.release()
+        threading.Thread(target=worker, daemon=True).start()
+        return {"started": name}
 
     def push_csi_line(self, line):
         pkt = motion.parse(line)
@@ -128,8 +253,11 @@ class ConsoleState:
                     self.raw_score_ring.append(res["score"])
                     latest = res
                     if res["motion"] and not self._last_motion:
-                        self._log("CSI", "2462.000 MHz", f"DIST {res['score']:.3f}", f"EV#{res['events']:02d}")
+                        freq = 2407 + self.csi_channel * 5
+                        self._log("CSI", f"{freq}.000 MHz", f"DIST {res['score']:.3f}", f"EV#{res['events']:02d}")
                     self._last_motion = bool(res["motion"])
+            if latest is not None:
+                self._notify_locked(force=False)
             return latest
 
     def add_mark(self, label="mark"):
@@ -138,52 +266,67 @@ class ConsoleState:
             entry = {"ms": ms, "label": str(label)[:32], "wall_s": round(time.monotonic() - self.t0, 1)}
             self.marks.append(entry)
             self._log("MARK", f"{entry['wall_s']:.1f}s", entry["label"].upper(), f"#{len(self.marks):02d}")
+            self._notify_locked(force=True)
             return entry
 
     def clear_marks(self):
         with self.lock:
             self.marks.clear()
+            self._notify_locked(force=True)
             return {"cleared": True}
+
+    def _snapshot_locked(self):
+        eff_hz = 10.0
+        if len(self.scores) >= 10:
+            dt_s = (self.scores[-1]["ms"] - self.scores[0]["ms"]) / 1000.0
+            if dt_s > 0.2:
+                eff_hz = len(self.scores) / dt_s
+        cad = cadence_spectrum(list(self.raw_score_ring), eff_hz)
+        latest = self.scores[-1] if self.scores else None
+        return {
+            "source": self.source_label,
+            "rx_only": True,
+            "sse": True,
+            "busy_action": self.busy_action,
+            "available_actions": sorted(self.actions.keys()),
+            "csi_channel": self.csi_channel,
+            "total_packets": self.total_packets,
+            "rate_hz": self.rate_hz,
+            "calibrated": self.detector.limit is not None,
+            "threshold": round(self.detector.limit, 4) if self.detector.limit is not None else None,
+            "latest": latest,
+            "scores": list(self.scores),
+            "heatmap": list(self.heatmap),
+            "cadence": cad,
+            "marks": list(self.marks),
+            "feed": list(self.feed)[:6],
+            "energy_base": self.energy_base,
+            "energy_active": self.energy_active,
+            "subg_scan": self.subg_scan,
+            "airsea": self.airsea,
+            "lora": self.lora,
+            "hardware": [
+                {"name": "XIAO ESP32-C6", "band": "2.4G / CSI", "status": "READY" if (self.energy_base or self.total_packets) else "IDLE"},
+                {"name": "CARDPUTER CC1101", "band": "300-928M", "status": "LIVE" if "scan-subg" in self.actions else ("READY" if self.subg_scan else "IDLE")},
+                {"name": "XIAO NRF52840", "band": "915M SX1262", "status": self.lora.get("state", "IDLE")},
+                {"name": "EXTERNAL RTL-SDR", "band": "162/1090M", "status": "FEED" if self.airsea.get("frames") else "IDLE"},
+            ],
+        }
 
     def snapshot(self):
         with self.lock:
-            eff_hz = 10.0
-            if len(self.scores) >= 10:
-                dt_s = (self.scores[-1]["ms"] - self.scores[0]["ms"]) / 1000.0
-                if dt_s > 0.2:
-                    eff_hz = len(self.scores) / dt_s
-            cad = cadence_spectrum(list(self.raw_score_ring), eff_hz)
-            latest = self.scores[-1] if self.scores else None
-            return {
-                "source": self.source_label,
-                "rx_only": True,
-                "total_packets": self.total_packets,
-                "rate_hz": self.rate_hz,
-                "calibrated": self.detector.limit is not None,
-                "threshold": round(self.detector.limit, 4) if self.detector.limit is not None else None,
-                "latest": latest,
-                "scores": list(self.scores),
-                "heatmap": list(self.heatmap),
-                "cadence": cad,
-                "marks": list(self.marks),
-                "feed": list(self.feed)[:6],
-                "energy_base": self.energy_base,
-                "energy_active": self.energy_active,
-                "subg_scan": self.subg_scan,
-                "airsea": self.airsea,
-                "lora": self.lora,
-                "hardware": [
-                    {"name": "XIAO ESP32-C6", "band": "2.4G / CSI", "status": "READY" if (self.energy_base or self.total_packets) else "IDLE"},
-                    {"name": "CARDPUTER CC1101", "band": "300-928M", "status": "READY" if self.subg_scan else "IDLE"},
-                    {"name": "XIAO NRF52840", "band": "915M SX1262", "status": self.lora.get("state", "IDLE")},
-                    {"name": "EXTERNAL RTL-SDR", "band": "162/1090M", "status": "FEED" if self.airsea.get("frames") else "IDLE"},
-                ],
-            }
+            return self._snapshot_locked()
 
 
 HTML_PAGE = """<!doctype html>
 <html lang="en" data-theme="oled"><head><meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+<meta name="theme-color" content="#000000"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black"/>
+<meta name="apple-mobile-web-app-title" content="Sideband"/>
+<link rel="manifest" href="/manifest.json"/>
+<link rel="icon" type="image/svg+xml" href="/icon.svg"/>
 <title>ESP-SIDEBAND</title><style>
 :root,[data-theme="oled"]{--bg:#000000;--fg:#ffffff;--dim:#a2b0a8;--line:#2f3a35;--hi:#ff7a00;--ok:#3dff8b;--p1:#16201b;--p2:#324a3e;--p3:#6b9983;--p4:#e6f5ec;}
 [data-theme="amber"]{--bg:#000000;--fg:#ffc436;--dim:#c98a18;--line:#3d2904;--hi:#ff5500;--ok:#ffd966;--p1:#1f1402;--p2:#4d3205;--p3:#a86e0c;--p4:#ffc436;}
@@ -233,7 +376,7 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
 @media(max-width:600px){
   .app{padding:4px 6px;gap:3px}
   .top{padding-bottom:4px;gap:4px}
-  .id .name,.bands,.rinfo,.keys,#abBtn,#sfxBtn,#thmBtn{display:none}
+  .id .name,.bands,.rinfo,.keys,#abBtn,#sfxBtn,#thmBtn,#actBtn{display:none}
   .pnav{display:flex}
   .btn{padding:3px 6px;font-size:10px}
   .freq{font-size:17px;letter-spacing:.4px}
@@ -245,7 +388,8 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
   .mgrid{grid-template-columns:1fr;gap:8px}
   .mitem{padding:4px 6px;font-size:10px;margin-bottom:3px}
 }
-@media(max-width:560px){#markBtn{display:none}.pnav{flex:1;justify-content:center}.pnav{gap:2px}#pBand{min-width:44px;font-size:10px}#menuBtn{padding:3px 6px}}@media(max-height:200px){.app{padding:3px 5px;gap:2px}.tuner{padding:0}.freq{font-size:13px}.freq small{font-size:9px}.feed{display:none}}
+@media(max-width:560px){#markBtn{display:none}.pnav{flex:1;justify-content:center}.pnav{gap:2px}#pBand{min-width:44px;font-size:10px}#menuBtn{padding:3px 6px}}
+@media(max-height:200px){.app{padding:3px 5px;gap:2px}.tuner{padding:0}.freq{font-size:13px}.freq small{font-size:9px}.feed{display:none}}
 </style></head><body><div class="app">
 <header class="top">
   <div class="id"><span class="dot" id="dot"></span><span class="name">ESP-SIDEBAND</span></div>
@@ -262,6 +406,7 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
     <button class="btn" onclick="stepBand(1)">&gt;</button>
   </div>
   <div class="ctl">
+    <button class="btn" id="actBtn" onclick="runBandAction()" style="display:none">SCAN</button>
     <button class="btn on" id="abBtn" onclick="toggleAB()">A/B</button>
     <button class="btn" id="markBtn" onclick="markNow()">MARK</button>
     <button class="btn" id="sfxBtn" onclick="toggleSfx()">SFX</button>
@@ -271,12 +416,12 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
 </header>
 <section class="tuner">
   <div class="freq"><span id="freqVal">2405–2480</span><small id="freqUnit">MHZ · 2.4G</small></div>
-  <div class="rinfo" id="rinfo"><b>RX-ONLY</b> · PASSIVE<br/>READY</div>
+  <div class="rinfo" id="rinfo"><b>RX-ONLY</b> · PASSIVE<br/>CONNECTING</div>
 </section>
 <section class="stage"><canvas id="scope"></canvas></section>
 <footer class="feed">
   <div class="rows" id="feedRows"></div>
-  <div class="keys">[1-5] BAND · [&larr;/&rarr;] CURSOR · [M] MARK · [T] THEME · [0/ESC] MENU</div>
+  <div class="keys">[1-5] BAND · [&larr;/&rarr;] CURSOR · [R] SCAN · [M] MARK · [T] THEME · [0/ESC] MENU</div>
 </footer>
 <div class="overlay" id="menuOverlay">
   <div class="mhead"><span>ESP-SIDEBAND // MENU</span><button class="btn" onclick="toggleMenu(false)">ESC</button></div>
@@ -288,6 +433,9 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
       <button class="mitem" onclick="pickBand('csi')"><span>3 · WI-FI CSI SCOPE</span><span class="sub">PASSIVE C6</span></button>
       <button class="mitem" onclick="pickBand('lora')"><span>4 · LORA 915 MHZ</span><span class="sub">SX1262 RX</span></button>
       <button class="mitem" onclick="pickBand('airsea')"><span>5 · AIR · SEA RADAR</span><span class="sub">1090 / 162M</span></button>
+      <h3 style="margin-top:10px">LIVE TRIGGERS (RX-ONLY)</h3>
+      <button class="mitem" onclick="trigger('scan-subg')"><span>SCAN 433 MHZ BAND</span><span class="sub" id="mSubgAct">CC1101</span></button>
+      <button class="mitem" onclick="trigger('sweep-24g')"><span>SWEEP 2.4 GHZ MAP</span><span class="sub" id="m24gAct">C6 SDR</span></button>
     </div>
     <div class="mcol">
       <h3>DISPLAY &amp; CONTROLS</h3>
@@ -303,7 +451,7 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
 </div>
 </div><script>
 var BANDS=["24g","subg","csi","lora","airsea"],BLABELS={"24g":"2.4G","subg":"SUB-G","csi":"CSI","lora":"LORA","airsea":"AIR·SEA"};
-var THEMES=["oled","amber","flipper","dmg","paper"],TI=0,BAND="24g",SHOW_AB=true,SHOW_GRID=true,SFX=false,MENU=false,CUR=11,LAST_EV=0,ST=null,SWEEP_ANG=0;
+var THEMES=["oled","amber","flipper","dmg","paper"],TI=0,BAND="24g",SHOW_AB=true,SHOW_GRID=true,SFX=false,MENU=false,CUR=0,LAST_EV=0,ST=null,SWEEP_ANG=0;
 function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
 function bleep(hz,ms){if(!SFX)return;try{var a=new(window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.type="square";o.frequency.value=hz;g.gain.value=0.04;o.connect(g);g.connect(a.destination);o.start();setTimeout(function(){o.stop();a.close();},ms);}catch(e){}}
 function setThemeByName(name){var idx=THEMES.indexOf(name);if(idx<0)return;TI=idx;document.documentElement.setAttribute("data-theme",name);document.getElementById("thmBtn").textContent=name.toUpperCase();document.getElementById("mThm").textContent=name.toUpperCase();if(ST)draw(ST);}
@@ -318,7 +466,7 @@ function stepBand(d){var i=(BANDS.indexOf(BAND)+d+BANDS.length)%BANDS.length;set
 function grid(ctx,w,h,nx,ny){if(!SHOW_GRID)return;ctx.strokeStyle=css("--line");ctx.lineWidth=1;for(var i=1;i<nx;i++){var x=Math.round(i*w/nx)+0.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}for(var j=1;j<ny;j++){var y=Math.round(j*h/ny)+0.5;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}}
 function draw24g(ctx,w,h,st){
   var base=st.energy_base,act=SHOW_AB?st.energy_active:null,tiny=w<440;
-  if(!base||!base.channels){document.getElementById("freqVal").textContent="2405–2480";document.getElementById("freqUnit").textContent="MHZ · 2.4G";document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · C6<br/>NO SWEEP";ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("LOAD --energy-json",12,24);return;}
+  if(!base||!base.channels){document.getElementById("freqVal").textContent="2405–2480";document.getElementById("freqUnit").textContent="MHZ · 2.4G";document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · C6<br/>NO SWEEP";ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("LOAD --energy-json OR TRIGGER SWEEP",12,24);return;}
   var chs=base.channels,sel=chs[Math.max(0,Math.min(chs.length-1,CUR))];
   var actMap={};if(act&&act.channels)act.channels.forEach(function(r){actMap[r.channel]=r;});
   var sa=actMap[sel.channel]||null,clips=chs.reduce(function(a,r){return a+(r.clipped||0);},0);
@@ -350,7 +498,7 @@ function draw24g(ctx,w,h,st){
 }
 function drawSubg(ctx,w,h,st){
   var scan=st.subg_scan,tiny=w<440;
-  if(!scan||!scan.channels){document.getElementById("freqVal").textContent="433.920";document.getElementById("freqUnit").textContent="MHZ · SUB-G";document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · CC1101<br/>NO SCAN";ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("LOAD --subg-json",12,24);return;}
+  if(!scan||!scan.channels){document.getElementById("freqVal").textContent="433.920";document.getElementById("freqUnit").textContent="MHZ · SUB-G";document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · CC1101<br/>NO SCAN";ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("PRESS SCAN OR LOAD --subg-json",12,24);return;}
   var chs=scan.channels,top=(scan.top_peaks&&scan.top_peaks[0])||chs[0];
   var ci=Math.max(0,Math.min(chs.length-1,CUR||chs.findIndex(function(r){return r.mhz===top.mhz;})));
   var sel=chs[ci];
@@ -376,20 +524,20 @@ function drawSubg(ctx,w,h,st){
   ctx.fillText("-60",2,pT+8);ctx.fillText("-104",2,pT+ph);
 }
 function drawCsi(ctx,w,h,st){
-  var tiny=w<440;
-  document.getElementById("freqVal").textContent="2462.000";
-  document.getElementById("freqUnit").textContent="MHZ · CSI";
+  var tiny=w<440,ch=st.csi_channel||11,fmhz=2407+ch*5;
+  document.getElementById("freqVal").textContent=fmhz+".000";
+  document.getElementById("freqUnit").textContent="MHZ · CH"+ch+" CSI";
   var sTxt=!st.calibrated?"CAL":(st.latest&&st.latest.motion?"<span class=hot>MOTION</span>":"QUIET");
   var cad=st.cadence||{peak_hz:0,band:"idle"};
   document.getElementById("rinfo").innerHTML="<b>"+sTxt+"</b> · "+(st.rate_hz||0).toFixed(1)+" HZ · CAD "+cad.peak_hz.toFixed(2)+" HZ ("+cad.band.toUpperCase()+")<br/>THR "+(st.threshold!=null?st.threshold.toFixed(4):"--")+" · EV "+(st.latest?st.latest.events:0)+" · MARKS "+(st.marks||[]).length;
   var split=Math.round(h*0.54);
   var rows=st.heatmap||[],pal=[css("--bg"),css("--p1"),css("--p2"),css("--p3"),css("--p4"),css("--hi")];
   if(rows.length){
-    var cols=rows.length,nSub=tiny?14:rows[0].length,cw=Math.max(2,Math.floor(w/Math.max(cols,tiny?48:76))),ch=Math.max(2,Math.floor((split-8)/nSub));
+    var cols=rows.length,nSub=tiny?14:rows[0].length,cw=Math.max(2,Math.floor(w/Math.max(cols,tiny?48:76))),chh=Math.max(2,Math.floor((split-8)/nSub));
     var ox=w-cols*cw,step=Math.max(1,Math.floor(rows[0].length/nSub));
     for(var x=0;x<cols;x++){var row=rows[x];for(var y=0;y<nSub;y++){
       var v=row[Math.min(row.length-1,y*step)],q=v<0.006?0:v<0.015?1:v<0.028?2:v<0.045?3:v<0.068?4:5;if(q===0)continue;
-      ctx.fillStyle=pal[q];ctx.fillRect(ox+x*cw,split-4-(y+1)*ch,Math.max(1,cw-1),Math.max(1,ch-1));
+      ctx.fillStyle=pal[q];ctx.fillRect(ox+x*cw,split-4-(y+1)*chh,Math.max(1,cw-1),Math.max(1,chh-1));
     }}
   }
   ctx.strokeStyle=css("--line");ctx.beginPath();ctx.moveTo(0,split+0.5);ctx.lineTo(w,split+0.5);ctx.stroke();
@@ -445,10 +593,17 @@ function drawAirSea(ctx,w,h,st){
 }
 function draw(st){
   ST=st;
-  var hot=Boolean(st.latest&&st.latest.motion);
+  var hot=Boolean((st.latest&&st.latest.motion)||st.busy_action);
   document.getElementById("dot").className=hot?"dot hot":"dot";
   var ev=st.latest?st.latest.events:0;if(ev>LAST_EV){bleep(660,50);LAST_EV=ev;}
   document.getElementById("mMarks").textContent=String((st.marks||[]).length).padStart(2,"0");
+  var avail=st.available_actions||[];
+  var ab=document.getElementById("actBtn");
+  if(BAND==="subg"&&avail.indexOf("scan-subg")>=0){ab.style.display="inline-block";ab.textContent=st.busy_action==="scan-subg"?"BUSY":"SCAN";ab.className=st.busy_action==="scan-subg"?"btn hi":"btn";}
+  else if(BAND==="24g"&&avail.indexOf("sweep-24g")>=0){ab.style.display="inline-block";ab.textContent=st.busy_action==="sweep-24g"?"BUSY":"SWEEP";ab.className=st.busy_action==="sweep-24g"?"btn hi":"btn";}
+  else{ab.style.display="none";}
+  document.getElementById("mSubgAct").textContent=avail.indexOf("scan-subg")>=0?"LIVE":"OFFLINE";
+  document.getElementById("m24gAct").textContent=avail.indexOf("sweep-24g")>=0?"LIVE":"OFFLINE";
   var hw=document.getElementById("hwList");
   if(hw&&st.hardware){hw.innerHTML=st.hardware.map(function(x){return "<div class=hwrow><span>"+x.name+" · "+x.band+"</span><b class="+(x.status==="IDLE"?"idle":"")+">"+x.status+"</b></div>";}).join("");}
   var c=document.getElementById("scope"),ctx=c.getContext("2d");
@@ -464,18 +619,30 @@ function draw(st){
   var fr=document.getElementById("feedRows"),items=(st.feed||[]).slice(0,4);
   fr.innerHTML=items.length?items.map(function(x){return "<div class=row><span class=ts>"+x.t+"</span><span class=b>"+x.band+"</span><span>"+x.freq+"</span><span>"+x.metric+"</span><span class=tag>"+x.tag+"</span></div>";}).join(""):"<div class=row><span class=ts>--:--:--</span><span class=b>IDLE</span><span>--</span><span>NO EVENTS</span><span class=tag>RX</span></div>";
 }
-async function poll(){try{var r=await fetch("/api/state");draw(await r.json());}catch(e){}}
-async function markNow(){bleep(980,35);await fetch("/api/mark",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:BAND+"-mark"})});poll();}
+async function fetchState(){try{var r=await fetch("/api/state");draw(await r.json());}catch(e){}}
+async function trigger(action,params){bleep(820,30);await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({action:action},params||{}))});}
+function runBandAction(){if(BAND==="subg")trigger("scan-subg");else if(BAND==="24g")trigger("sweep-24g");}
+async function markNow(){await trigger("mark",{label:BAND+"-mark"});}
 function exportSnap(){if(!ST)return;var blob=new Blob([JSON.stringify(ST,null,2)],{type:"application/json"});var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="esp-sideband-snapshot.json";a.click();}
+function connectSse(){
+  fetchState();
+  if(window.EventSource){
+    var es=new EventSource("/events");
+    es.onmessage=function(ev){try{draw(JSON.parse(ev.data));}catch(e){}};
+    es.onerror=function(){es.close();setTimeout(connectSse,2000);};
+  }else{setInterval(fetchState,400);}
+}
 document.getElementById("scope").addEventListener("click",function(e){if(!ST)return;var rect=this.getBoundingClientRect(),fx=(e.clientX-rect.left)/Math.max(1,rect.width);if(BAND==="24g"&&ST.energy_base){CUR=Math.max(0,Math.min(ST.energy_base.channels.length-1,Math.floor(fx*ST.energy_base.channels.length)));draw(ST);}else if(BAND==="subg"&&ST.subg_scan){CUR=Math.max(0,Math.min(ST.subg_scan.channels.length-1,Math.floor(fx*ST.subg_scan.channels.length)));draw(ST);}});
-window.addEventListener("keydown",function(e){if(e.target.tagName==="INPUT")return;var k=e.key.toLowerCase();if(k==="escape"||k==="0"){toggleMenu();return;}if(k==="1")pickBand("24g");else if(k==="2")pickBand("subg");else if(k==="3")pickBand("csi");else if(k==="4")pickBand("lora");else if(k==="5")pickBand("airsea");else if(k==="arrowleft"){if(BAND==="24g"||BAND==="subg"){CUR=Math.max(0,CUR-1);if(ST)draw(ST);}else stepBand(-1);}else if(k==="arrowright"){if(BAND==="24g"&&ST&&ST.energy_base){CUR=Math.min(ST.energy_base.channels.length-1,CUR+1);draw(ST);}else if(BAND==="subg"&&ST&&ST.subg_scan){CUR=Math.min(ST.subg_scan.channels.length-1,CUR+1);draw(ST);}else stepBand(1);}else if(k==="m")markNow();else if(k==="t")nextTheme();else if(k==="s")toggleSfx();});
+window.addEventListener("keydown",function(e){if(e.target.tagName==="INPUT")return;var k=e.key.toLowerCase();if(k==="escape"||k==="0"){toggleMenu();return;}if(k==="1")pickBand("24g");else if(k==="2")pickBand("subg");else if(k==="3")pickBand("csi");else if(k==="4")pickBand("lora");else if(k==="5")pickBand("airsea");else if(k==="r")runBandAction();else if(k==="arrowleft"){if(BAND==="24g"||BAND==="subg"){CUR=Math.max(0,CUR-1);if(ST)draw(ST);}else stepBand(-1);}else if(k==="arrowright"){if(BAND==="24g"&&ST&&ST.energy_base){CUR=Math.min(ST.energy_base.channels.length-1,CUR+1);draw(ST);}else if(BAND==="subg"&&ST&&ST.subg_scan){CUR=Math.min(ST.subg_scan.channels.length-1,CUR+1);draw(ST);}else stepBand(1);}else if(k==="m")markNow();else if(k==="t")nextTheme();else if(k==="s")toggleSfx();});
 var params=new URLSearchParams(location.search);if(params.get("band"))setBand(params.get("band"));if(params.get("theme"))setThemeByName(params.get("theme"));if(params.get("menu")==="1")toggleMenu(true);
-window.addEventListener("resize",function(){if(ST)draw(ST);});poll();setInterval(poll,350);
+window.addEventListener("resize",function(){if(ST)draw(ST);});connectSse();
 </script></body></html>"""
 
 
 def make_handler(state):
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, fmt, *args):
             pass
 
@@ -488,27 +655,69 @@ def make_handler(state):
             self.end_headers()
             self.wfile.write(data)
 
+        def _handle_sse(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            q = state.subscribe()
+            try:
+                initial = json.dumps(state.snapshot(), allow_nan=False)
+                self.wfile.write(f"data: {initial}\n\n".encode("utf-8"))
+                self.wfile.flush()
+                while True:
+                    try:
+                        payload = q.get(timeout=15.0)
+                        self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                    except queue.Empty:
+                        self.wfile.write(b": keepalive\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                state.unsubscribe(q)
+
         def do_GET(self):
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
                 self._send(200, "text/html; charset=utf-8", HTML_PAGE)
+            elif path == "/manifest.json":
+                self._send(200, "application/manifest+json", MANIFEST_JSON)
+            elif path == "/icon.svg":
+                self._send(200, "image/svg+xml", ICON_SVG)
             elif path == "/api/state":
                 self._send(200, "application/json", json.dumps(state.snapshot(), allow_nan=False))
+            elif path == "/events":
+                self._handle_sse()
             else:
                 self._send(404, "application/json", '{"error":"not found"}')
 
+        def _read_json(self):
+            length = min(int(self.headers.get("Content-Length", "0") or 0), 4096)
+            raw = self.rfile.read(length) if length else b"{}"
+            return json.loads(raw.decode("utf-8")) if raw else {}
+
         def do_POST(self):
+            try:
+                body = self._read_json()
+            except ValueError:
+                self._send(400, "application/json", '{"error":"invalid json"}')
+                return
             if self.path == "/api/mark":
-                length = min(int(self.headers.get("Content-Length", "0") or 0), 1024)
-                raw = self.rfile.read(length) if length else b"{}"
-                try:
-                    body = json.loads(raw.decode("utf-8")) if raw else {}
-                except ValueError:
-                    body = {}
                 entry = state.add_mark(body.get("label", "mark"))
                 self._send(200, "application/json", json.dumps(entry))
             elif self.path == "/api/marks/clear":
                 self._send(200, "application/json", json.dumps(state.clear_marks()))
+            elif self.path == "/api/action":
+                act = str(body.get("action", ""))
+                try:
+                    res = state.trigger_action(act, body)
+                    self._send(200, "application/json", json.dumps(res))
+                except BlockingIOError as exc:
+                    self._send(409, "application/json", json.dumps({"error": str(exc)}))
+                except (ValueError, RuntimeError) as exc:
+                    self._send(400, "application/json", json.dumps({"error": str(exc)}))
             else:
                 self._send(404, "application/json", '{"error":"not found"}')
     return Handler
@@ -542,6 +751,12 @@ def start_server(state, host="127.0.0.1", port=8765):
     return ThreadingHTTPServer((host, port), make_handler(state))
 
 
+def _cmd_json_probe(cmd_str, timeout=25):
+    argv = shlex.split(cmd_str)
+    out = subprocess.check_output(argv, timeout=timeout, stderr=subprocess.DEVNULL)
+    return json.loads(out.decode("utf-8"))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="127.0.0.1")
@@ -555,13 +770,24 @@ def main(argv=None):
     ap.add_argument("--energy-json", type=Path, help="load baseline 2.4 GHz sweep JSON")
     ap.add_argument("--energy-active-json", type=Path, help="optional active A/B 2.4 GHz sweep JSON")
     ap.add_argument("--subg-json", type=Path, help="load CC1101 433 MHz band survey JSON")
+    ap.add_argument("--subg-local", action="store_true", help="enable live local SPI0.1 CC1101 --scan-band trigger")
+    ap.add_argument("--subg-cmd", help="command returning CC1101 scan_band JSON (e.g. remote SSH bridge)")
+    ap.add_argument("--sweep-cmd", help="command returning 2.4 GHz sweep JSON")
     args = ap.parse_args(argv)
     energy_base = json.loads(args.energy_json.read_text()) if args.energy_json else None
     energy_act = json.loads(args.energy_active_json.read_text()) if args.energy_active_json else None
     subg_scan = json.loads(args.subg_json.read_text()) if args.subg_json else None
+    actions = {}
+    if args.subg_local:
+        from . import weather
+        actions["scan-subg"] = lambda: weather.scan_band(432.80, 434.80, 0.05, 30)
+    elif args.subg_cmd:
+        actions["scan-subg"] = lambda: _cmd_json_probe(args.subg_cmd, timeout=30)
+    if args.sweep_cmd:
+        actions["sweep-24g"] = lambda: _cmd_json_probe(args.sweep_cmd, timeout=90)
     label = "c6-csi" if args.csi_port else ("demo" if args.demo else (args.replay_csi.name if args.replay_csi else "rx"))
     state = ConsoleState(energy_base=energy_base, energy_active=energy_act,
-                         subg_scan=subg_scan, source_label=label)
+                         subg_scan=subg_scan, source_label=label, actions=actions)
     stop = threading.Event()
     if args.csi_port:
         from . import sweep
@@ -573,17 +799,31 @@ def main(argv=None):
                                args.csi_port.replace("/cu.", "/tty.")], capture_output=True, timeout=5)
         if busy.returncode != 1 or busy.stdout or busy.stderr:
             ap.error("port busy or unavailable")
+        ser_lock = threading.Lock()
+        ser_box = {"ser": None}
+        def set_ch(ch):
+            with ser_lock:
+                if ser_box["ser"] is not None:
+                    ser_box["ser"].write(f"CH {ch}\n".encode("ascii"))
+                    ser_box["ser"].flush()
+        state.actions["channel"] = set_ch
         def live_serial():
             with serial.Serial(args.csi_port, 115200, timeout=1.0, write_timeout=1.0, exclusive=True) as ser:
                 sweep.check_binding(args.csi_port, args.location, args.serial_sha256)
-                ser.write(b"PING\n"); ser.flush()
-                if args.channel:
-                    ser.write(f"CH {args.channel}\n".encode()); ser.flush()
-                while not stop.is_set():
-                    raw = ser.readline(16385)
-                    if raw:
-                        try: state.push_csi_line(raw.decode("ascii", errors="ignore"))
-                        except ValueError: pass
+                with ser_lock:
+                    ser_box["ser"] = ser
+                    ser.write(b"PING\n"); ser.flush()
+                    if args.channel:
+                        ser.write(f"CH {args.channel}\n".encode()); ser.flush()
+                try:
+                    while not stop.is_set():
+                        raw = ser.readline(16385)
+                        if raw:
+                            try: state.push_csi_line(raw.decode("ascii", errors="ignore"))
+                            except ValueError: pass
+                finally:
+                    with ser_lock:
+                        ser_box["ser"] = None
         threading.Thread(target=live_serial, daemon=True).start()
     elif args.demo:
         threading.Thread(target=generate_demo_stream, args=(state, stop, 0.05), daemon=True).start()
