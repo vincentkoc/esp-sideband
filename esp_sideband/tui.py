@@ -60,12 +60,17 @@ def render_card(band, energy=None, subg=None, csi_summary=None, feed_line=None, 
             sep,
         ] + tail)
     if band == "csi" and csi_summary:
+        channel = csi_summary.get("channel")
+        mhz = 2484 if channel == 14 else (2407 + 5 * channel if channel else None)
+        frequency = f"{mhz}.000 MHz" if mhz else "FREQ UNKNOWN"
+        rate = csi_summary.get("events_per_hour")
+        rate_text = f"{rate:.1f}/hr" if rate is not None else "--/hr"
         return "\n".join([
             f"ESP-SIDEBAND · CSI      EV {csi_summary['events']:02d}"[:w],
             sep,
-            f"2462.000 MHz  THR {csi_summary['threshold']:.4f}"[:w],
+            f"{frequency}  THR {csi_summary['threshold']:.4f}"[:w],
             f"MED {csi_summary.get('score_median', 0):.4f}  MAX {csi_summary.get('score_max', 0):.4f}"[:w],
-            f"RATE {csi_summary.get('events_per_hour', 0):.1f}/hr  {csi_summary['packets']} PKTS"[:w],
+            f"RATE {rate_text}  {csi_summary['packets']} PKTS"[:w],
             sep,
         ] + tail)
     if band == "lora":
@@ -99,7 +104,7 @@ def render_state(snap, band="24g", width=40):
             "threshold": snap["threshold"],
             "score_median": sorted(sc)[len(sc) // 2],
             "score_max": max(sc),
-            "events_per_hour": 0.0,
+            "channel": snap.get("csi_channel"),
             "packets": snap.get("total_packets", 0),
         }
     return render_card(band, energy=snap.get("energy_base"), subg=snap.get("subg_scan"),
@@ -149,6 +154,8 @@ def main(argv=None):
     e = json.loads(args.energy_json.read_text()) if args.energy_json else None
     s = json.loads(args.subg_json.read_text()) if args.subg_json else None
     c = json.loads(args.csi_json.read_text()) if args.csi_json else None
+    if c and "motion_summary" in c:
+        c = {**c["motion_summary"], "channel": c.get("channel")} if c["motion_summary"] else None
     print(render_card(args.band, energy=e, subg=s, csi_summary=c, width=args.width))
 
 

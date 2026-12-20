@@ -15,13 +15,19 @@ def parse(line):
         return None
     if len(line) > 16384:
         raise ValueError('oversize CSI row')
-    row = next(csv.reader([line], strict=True))
+    try:
+        row = next(csv.reader([line], strict=True))
+    except csv.Error as exc:
+        raise ValueError('malformed CSI row') from exc
     if len(row) != 15 or not re.fullmatch(r'(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}', row[2]):
         raise ValueError('expected esp-csi router C6 format')
     channel, ts, fmt, size, invalid = map(int, (row[8], row[9], row[11], row[12], row[13]))
     if not (1 <= channel <= 14 and 0 <= ts < 2**32 and invalid in (0, 1)):
         raise ValueError('bad channel, timestamp or first-word flag')
-    data = json.loads(row[14])
+    try:
+        data = json.loads(row[14])
+    except RecursionError as exc:
+        raise ValueError('invalid CSI payload') from exc
     if (not isinstance(data, list) or not 64 <= size <= 2048 or size % 2 or len(data) != size
             or any(type(x) is not int or not -32768 <= x <= 32767 for x in data)):
         raise ValueError('invalid CSI payload')

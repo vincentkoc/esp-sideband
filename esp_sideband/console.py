@@ -1,6 +1,7 @@
 """Single-screen high-contrast OLED radio console with SSE push, RX-only actions, and PWA support."""
 import argparse
 from collections import deque
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -75,6 +76,7 @@ class ConsoleState:
                  airsea=None, lora=None, source_label="rx", actions=None, marks=None):
         session.build_bundle(energy_base, energy_active, subg_scan, airsea, marks)
         self.lock = threading.Lock()
+        self.serial_lock = threading.Lock()
         self.action_lock = threading.Lock()
         self.source_label = source_label
         self.energy_base = energy_base
@@ -88,12 +90,20 @@ class ConsoleState:
             "sync_word": "0x1424", "marker": "SIDEBAND",
             "state": "IDLE", "matches": 0, "misses": 0, "timeouts": 0,
         }
-        self.csi_channel = 11
+        self.csi_channel = None
         self.actions = dict(actions or {})
         self.probed_devices = []
         self.busy_action = None
         self.marks = list(marks or [])
         self.feed = deque(maxlen=40)
+        self.t0 = time.monotonic()
+        self._last_push = 0.0
+        self.subscribers = set()
+        self._reset_csi()
+        self._seed_feed()
+
+    def _reset_csi(self):
+        # The link key includes the channel. A retune invalidates both the lock and its baseline.
         self.detector = motion.Detector()
         self.link_filter = motion.LinkFilter(lock_packets=25)
         self.heatmap = deque(maxlen=96)
@@ -102,11 +112,8 @@ class ConsoleState:
         self.raw_score_ring = deque(maxlen=64)
         self.total_packets = 0
         self.rate_hz = 0.0
-        self.t0 = time.monotonic()
+        self.csi_start = time.monotonic()
         self._last_motion = False
-        self._last_push = 0.0
-        self.subscribers = set()
-        self._seed_feed()
 
     def _log(self, band, freq, metric, tag):
         self.feed.appendleft({
@@ -186,14 +193,21 @@ class ConsoleState:
     def set_csi_channel(self, channel):
         if not (type(channel) is int and 1 <= channel <= 13):
             raise ValueError("channel must be 1..13")
-        fn = self.actions.get("channel")
-        if fn is not None:
-            fn(channel)
-        with self.lock:
-            self.csi_channel = channel
-            freq = 2407 + channel * 5
-            self._log("CSI", f"{freq}.000 MHz", f"CH {channel:02d}", "TUNE")
-            self._notify_locked(force=True)
+        with self.serial_lock:
+            fn = self.actions.get("channel")
+            if fn is None:
+                raise RuntimeError("tuning requires a connected --csi-port")
+            try:
+                fn(channel)
+            except OSError as exc:
+                raise RuntimeError("C6 serial command failed") from exc
+            with self.lock:
+                if self.csi_channel != channel:
+                    self._reset_csi()
+                self.csi_channel = channel
+                freq = 2407 + channel * 5
+                self._log("CSI", f"{freq}.000 MHz", f"CH {channel:02d}", "TUNE")
+                self._notify_locked(force=True)
         return {"channel": channel, "freq_mhz": 2407 + channel * 5}
 
     def trigger_action(self, name, params=None):
@@ -240,12 +254,15 @@ class ConsoleState:
         if pkt is None:
             return None
         with self.lock:
+            if "channel" in self.actions and self.csi_channel is not None and pkt[0][1] != self.csi_channel:
+                return None
             self.total_packets += 1
-            elapsed = max(0.1, time.monotonic() - self.t0)
+            elapsed = max(0.1, time.monotonic() - self.csi_start)
             self.rate_hz = round(self.total_packets / elapsed, 1)
             items = self.link_filter.feed(*pkt)
             latest = None
             for link, ts, vec in items:
+                self.csi_channel = link[1]
                 if self.baseline_vec is None:
                     self.baseline_vec = np.array(vec, dtype=np.float64)
                 else:
@@ -265,11 +282,10 @@ class ConsoleState:
                     self.raw_score_ring.append(res["score"])
                     latest = res
                     if res["motion"] and not self._last_motion:
-                        freq = 2407 + self.csi_channel * 5
+                        freq = 2484 if self.csi_channel == 14 else 2407 + self.csi_channel * 5
                         self._log("CSI", f"{freq}.000 MHz", f"DIST {res['score']:.3f}", f"EV#{res['events']:02d}")
                     self._last_motion = bool(res["motion"])
-            if latest is not None:
-                self._notify_locked(force=False)
+            self._notify_locked(force=False)
             return latest
 
     def add_mark(self, label="mark"):
@@ -331,7 +347,7 @@ class ConsoleState:
         if len(self.scores) >= 10:
             dt_s = (self.scores[-1]["ms"] - self.scores[0]["ms"]) / 1000.0
             if dt_s > 0.2:
-                eff_hz = len(self.scores) / dt_s
+                eff_hz = (len(self.scores) - 1) / dt_s
         cad = cadence_spectrum(list(self.raw_score_ring), eff_hz)
         latest = self.scores[-1] if self.scores else None
         return {
@@ -602,7 +618,7 @@ function drawSubg(ctx,w,h,st){
   }
 }
 function drawCsi(ctx,w,h,st){
-  var tiny=w<440,ch=st.csi_channel||11,fmhz=2407+ch*5;
+  var tiny=w<440,ch=st.csi_channel||11,fmhz=ch===14?2484:2407+ch*5;
   document.getElementById("freqVal").textContent=fmhz+".000";
   document.getElementById("freqUnit").textContent="MHZ · CH"+ch+" CSI";
   var sTxt=!st.calibrated?"CAL":(st.latest&&st.latest.motion?"<span class=hot>MOTION</span>":"QUIET");
@@ -880,12 +896,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--demo", action="store_true", help="stream synthetic CSI demo data")
-    ap.add_argument("--replay-csi", type=Path, help="replay a local C6 CSI CSV file")
-    ap.add_argument("--csi-port", help="bound C6 USB-serial port running esp_sideband_c6_csi")
+    source = ap.add_mutually_exclusive_group()
+    source.add_argument("--demo", action="store_true", help="stream synthetic CSI demo data")
+    source.add_argument("--replay-csi", type=Path, help="replay a local C6 CSI CSV file")
+    source.add_argument("--csi-port", help="bound C6 USB-serial port running esp_sideband_c6_csi")
     ap.add_argument("--location", help="USB location for --csi-port")
     ap.add_argument("--serial-sha256", help="USB serial SHA-256 for --csi-port")
-    ap.add_argument("--channel", type=int, help="Wi-Fi channel 1..13 for --csi-port")
+    ap.add_argument("--channel", type=int, choices=range(1, 14), help="Wi-Fi channel 1..13 for --csi-port")
     ap.add_argument("--energy-json", type=Path, help="load baseline 2.4 GHz sweep JSON")
     ap.add_argument("--energy-active-json", type=Path, help="optional active A/B 2.4 GHz sweep JSON")
     ap.add_argument("--subg-json", type=Path, help="load CC1101 433 MHz band survey JSON")
@@ -894,8 +911,26 @@ def main(argv=None):
     ap.add_argument("--subg-cmd", help="command returning CC1101 scan_band JSON (e.g. remote SSH bridge)")
     ap.add_argument("--subg-interval", type=float, default=0.0, help="continuously stream 433 MHz CC1101 sweeps every N seconds")
     ap.add_argument("--sweep-cmd", help="command returning 2.4 GHz sweep JSON")
-    ap.add_argument("--csi-cmd", help="streaming command emitting CSI_DATA CSV lines (e.g. remote SSH C6 bridge)")
+    source.add_argument("--csi-cmd", help="streaming command emitting CSI_DATA CSV lines (e.g. remote SSH C6 bridge)")
     args = ap.parse_args(argv)
+    if args.csi_port and not (args.location and args.serial_sha256):
+        ap.error("--csi-port requires --location and --serial-sha256")
+    if not args.csi_port and (args.location or args.serial_sha256 or args.channel is not None):
+        ap.error("--location, --serial-sha256 and --channel require --csi-port")
+    if args.subg_local and args.subg_cmd:
+        ap.error("choose either --subg-local or --subg-cmd")
+    if not math.isfinite(args.subg_interval) or args.subg_interval < 0:
+        ap.error("--subg-interval must be finite and nonnegative")
+    if args.subg_interval and not (args.subg_local or args.subg_cmd):
+        ap.error("--subg-interval requires --subg-local or --subg-cmd")
+    try:
+        with ExitStack() as stack:
+            _serve(ap, args, stack)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        ap.error(str(exc))
+
+
+def _serve(ap, args, stack):
     bnd = session.load_bundle(args.bundle) if args.bundle else {}
     energy_base = json.loads(args.energy_json.read_text()) if args.energy_json else bnd.get("energy_base")
     energy_act = json.loads(args.energy_active_json.read_text()) if args.energy_active_json else bnd.get("energy_active")
@@ -908,90 +943,83 @@ def main(argv=None):
         actions["scan-subg"] = lambda: _cmd_json_probe(args.subg_cmd, timeout=30)
     if args.sweep_cmd:
         actions["sweep-24g"] = lambda: _cmd_json_probe(args.sweep_cmd, timeout=90)
-    label = "c6-csi" if (args.csi_port or args.csi_cmd) else ("demo" if args.demo else (args.replay_csi.name if args.replay_csi else "rx"))
+    label = "c6-csi" if (args.csi_port or args.csi_cmd) else ("demo" if args.demo else ("replay" if args.replay_csi else "rx"))
     state = ConsoleState(energy_base=energy_base, energy_active=energy_act, subg_scan=subg_scan,
                          airsea=bnd.get("airsea"), marks=bnd.get("marks"),
                          source_label=label, actions=actions)
     stop = threading.Event()
-    if args.subg_interval > 0 and "scan-subg" in actions:
-        state.subg_live = True
-        def subg_loop():
-            fn = actions["scan-subg"]
-            while not stop.is_set():
-                if state.action_lock.acquire(blocking=False):
-                    try:
-                        res = fn()
-                        if isinstance(res, dict):
-                            state.update_subg(res)
-                    except Exception:
-                        pass
-                    finally:
-                        state.action_lock.release()
-                stop.wait(max(0.5, args.subg_interval))
-        threading.Thread(target=subg_loop, daemon=True).start()
-    if args.csi_port:
-        from . import sweep
-        import serial
-        if not (args.location and args.serial_sha256):
-            ap.error("--csi-port requires --location and --serial-sha256")
-        sweep.check_binding(args.csi_port, args.location, args.serial_sha256)
-        busy = subprocess.run(["/usr/sbin/lsof", "-nP", "-t", args.csi_port,
-                               args.csi_port.replace("/cu.", "/tty.")], capture_output=True, timeout=5)
-        if busy.returncode != 1 or busy.stdout or busy.stderr:
-            ap.error("port busy or unavailable")
-        ser_lock = threading.Lock()
-        ser_box = {"ser": None}
-        def set_ch(ch):
-            with ser_lock:
-                if ser_box["ser"] is not None:
-                    ser_box["ser"].write(f"CH {ch}\n".encode("ascii"))
-                    ser_box["ser"].flush()
-        state.actions["channel"] = set_ch
-        def live_serial():
-            with serial.Serial(args.csi_port, 115200, timeout=1.0, write_timeout=1.0, exclusive=True) as ser:
-                sweep.check_binding(args.csi_port, args.location, args.serial_sha256)
-                with ser_lock:
-                    ser_box["ser"] = ser
-                    ser.write(b"PING\n"); ser.flush()
-                    if args.channel:
-                        ser.write(f"CH {args.channel}\n".encode()); ser.flush()
-                try:
-                    while not stop.is_set():
-                        raw = ser.readline(16385)
-                        if raw:
-                            try: state.push_csi_line(raw.decode("ascii", errors="ignore"))
-                            except ValueError: pass
-                finally:
-                    with ser_lock:
-                        ser_box["ser"] = None
-        threading.Thread(target=live_serial, daemon=True).start()
-    elif args.csi_cmd:
-        def csi_cmd_loop():
-            proc = subprocess.Popen(shlex.split(args.csi_cmd), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
-            try:
-                while not stop.is_set() and proc.stdout:
-                    line = proc.stdout.readline()
-                    if not line:
-                        break
-                    if line.startswith("CSI_DATA,"):
-                        try: state.push_csi_line(line)
-                        except ValueError: pass
-            finally:
-                proc.terminate()
-                try: proc.wait(timeout=3)
-                except subprocess.TimeoutExpired: proc.kill()
-        threading.Thread(target=csi_cmd_loop, daemon=True).start()
-    elif args.demo:
-        threading.Thread(target=generate_demo_stream, args=(state, stop, 0.05), daemon=True).start()
-    elif args.replay_csi:
-        def replay():
-            for line in args.replay_csi.read_text().splitlines():
-                if stop.is_set():
-                    break
-                state.push_csi_line(line + "\n")
-                time.sleep(0.03)
-        threading.Thread(target=replay, daemon=True).start()
     server = start_server(state, args.host, args.port)
+    stack.callback(server.server_close)
+    workers = []
+    if args.csi_port:
+        from . import csi_live, sweep
+
+        stream = stack.enter_context(sweep.bound_serial(ap, args.csi_port, args.location, args.serial_sha256))
+        _, state.csi_channel = csi_live.handshake(stream, args.channel)
+        state.actions["channel"] = lambda ch: csi_live.tune(stream, ch)
+
+        def live_serial():
+            try:
+                while not stop.is_set():
+                    # Only one reader can consume the firmware's acknowledgement to a retune.
+                    with state.serial_lock:
+                        raw = stream.readline(16385)
+                    if raw:
+                        _feed_line(state, raw.decode("ascii", errors="replace"))
+                    else:
+                        stop.wait(0.01)
+            except OSError:
+                with state.serial_lock, state.lock:
+                    state.actions.pop("channel", None)
+                    state._log("ERR", "CSI", "USB DISCONNECTED", "FAIL")
+                    state._notify_locked(force=True)
+        workers.append(live_serial)
+    elif args.csi_cmd:
+        cmd = shlex.split(args.csi_cmd)
+        if not cmd:
+            ap.error("expected a command for --csi-cmd")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, encoding="ascii", errors="replace")
+
+        def csi_cmd_loop():
+            for line in proc.stdout:
+                if stop.is_set():
+                    return
+                _feed_line(state, line)
+            if not stop.is_set():
+                with state.lock:
+                    state._log("CSI", "STREAM", "COMMAND ENDED", "STOP")
+                    state._notify_locked(force=True)
+        workers.append(csi_cmd_loop)
+    elif args.demo:
+        workers.append(lambda: generate_demo_stream(state, stop))
+    elif args.replay_csi:
+        replay_file = stack.enter_context(args.replay_csi.open(encoding="ascii", errors="replace"))
+
+        def replay():
+            for line in replay_file:
+                _feed_line(state, line)
+                if stop.wait(0.03):
+                    return
+        workers.append(replay)
+    if args.subg_interval:
+        state.subg_live = True
+
+        def subg_loop():
+            while not stop.is_set():
+                try:
+                    state.trigger_action("scan-subg")
+                except BlockingIOError:
+                    # The previous sweep or a manual scan still owns the receiver.
+                    pass
+                stop.wait(max(0.5, args.subg_interval))
+        workers.append(subg_loop)
+    for worker in workers:
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        stack.callback(thread.join, 2)
+    if args.csi_cmd:
+        stack.callback(_stop_command, proc)
     addr, bound_port = server.server_address
     print(f"ESP-Sideband listening on http://{addr}:{bound_port}/", flush=True)
     try:
@@ -1000,7 +1028,27 @@ def main(argv=None):
         pass
     finally:
         stop.set()
-        server.server_close()
+
+
+def _feed_line(state, line):
+    try:
+        state.push_csi_line(line)
+    except ValueError:
+        with state.lock:
+            state._log("ERR", "CSI", "INVALID SAMPLE", "SKIP")
+            state._notify_locked()
+
+
+def _stop_command(proc):
+    # A silent child can block the reader indefinitely. The server owns its lifetime.
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    proc.stdout.close()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 """Receive-only XIAO ESP32-C6 sweep. Requires ESP-SDR already running."""
 import argparse
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import subprocess
@@ -31,6 +32,19 @@ def check_binding(port, location, serial_hash):
             (p.vid, p.pid, p.location) != (0x303A, 0x1001, location) or not p.serial_number or
             hashlib.sha256(p.serial_number.encode()).hexdigest() != serial_hash):
         raise ValueError('not the allocated C6')
+
+
+@contextmanager
+def bound_serial(parser, port, location, serial_hash, *, baudrate=115200, timeout=1):
+    serial = require_serial(parser)
+    check_binding(port, location, serial_hash)
+    busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', port, port.replace('/cu.', '/tty.')],
+                          capture_output=True, timeout=5, check=False)
+    if busy.returncode != 1 or busy.stdout or busy.stderr:
+        parser.error('port busy or unavailable')
+    with serial.Serial(port, baudrate, timeout=timeout, write_timeout=timeout, exclusive=True) as stream:
+        check_binding(port, location, serial_hash)
+        yield stream
 
 
 def capture(stream, rounds, settings, gain=None, auto_gain=False):
@@ -110,7 +124,6 @@ def capture(stream, rounds, settings, gain=None, auto_gain=False):
 
 
 def main():
-    from contextlib import closing
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--port', required=True)
     p.add_argument('--location', required=True)
@@ -123,16 +136,8 @@ def main():
     args = p.parse_args()
     if not 1 <= args.rounds <= 32:
         p.error('rounds must be 1..32')
-    serial = require_serial(p)
-    binding = (args.port, args.location, args.serial_sha256)
-    check_binding(*binding)
-    busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', args.port,
-                           args.port.replace('/cu.', '/tty.')], capture_output=True, timeout=5)
-    if busy.returncode != 1 or busy.stdout or busy.stderr:
-        p.error('port busy or unavailable')
     settings = {}
-    with serial.Serial(args.port, 2000000, timeout=3, write_timeout=3, exclusive=True) as stream:
-        check_binding(*binding)
+    with bound_serial(p, args.port, args.location, args.serial_sha256, baudrate=2000000, timeout=3) as stream:
         with closing(capture(stream, args.rounds, settings,
                              gain=args.gain, auto_gain=args.auto_gain)) as bursts:
             result = summarize(bursts)

@@ -2,34 +2,42 @@
 import argparse
 import json
 from pathlib import Path
-import subprocess
+import re
 import time
 
 from . import motion, sweep
 
 
+def _exchange(stream, command, pattern):
+    stream.write((command + '\n').encode('ascii'))
+    stream.flush()
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline:
+        raw = stream.readline(16385)
+        if raw.endswith(b'\n'):
+            line = raw.decode('ascii', errors='replace').rstrip('\r\n')
+            if re.fullmatch(pattern, line):
+                return line
+    raise ValueError(f'firmware did not reply with {pattern!r} to {command!r}')
+
+
+def tune(stream, channel):
+    if type(channel) is not int or not 1 <= channel <= 13:
+        raise ValueError('channel must be 1..13')
+    _exchange(stream, f'CH {channel}', f'OK CH {channel}')
+
+
+def handshake(stream, channel=None):
+    pong = _exchange(stream, 'PING', r'SB/CSI PONG ch=([1-9]|1[0-3])')
+    if channel is not None:
+        tune(stream, channel)
+    return pong, channel if channel is not None else int(pong.split('=')[1])
+
+
 def stream_csi(serial_stream, seconds, channel=None, auto_lock=True, lock_packets=40,
                graph=False, on_line=None):
     """Verify SB/CSI firmware, optionally set channel, and feed esp_sideband.motion."""
-    def send_expect(cmd, prefix):
-        serial_stream.write((cmd + '\n').encode('ascii'))
-        serial_stream.flush()
-        deadline = time.monotonic() + 3.0
-        while time.monotonic() < deadline:
-            raw = serial_stream.readline(16385)
-            if not raw:
-                continue
-            line = raw.decode('ascii', errors='ignore').strip()
-            if line.startswith(prefix):
-                return line
-        raise ValueError(f'firmware did not reply with {prefix!r} to {cmd!r}')
-
-    pong = send_expect('PING', 'SB/CSI PONG')
-    if channel is not None:
-        if not 1 <= channel <= 13:
-            raise ValueError('channel must be 1..13')
-        send_expect(f'CH {channel}', f'OK CH {channel}')
-
+    pong, current_channel = handshake(serial_stream, channel)
     filt = motion.LinkFilter(lock_packets) if auto_lock else None
     det = motion.Detector()
     total_packets = 0
@@ -49,7 +57,7 @@ def stream_csi(serial_stream, seconds, channel=None, auto_lock=True, lock_packet
         except ValueError:
             bad_lines += 1
             continue
-        if pkt is None:
+        if pkt is None or pkt[0][1] != current_channel:
             continue
         total_packets += 1
         items = filt.feed(*pkt) if filt is not None else [pkt]
@@ -64,6 +72,7 @@ def stream_csi(serial_stream, seconds, channel=None, auto_lock=True, lock_packet
     summary = det.summary() if det.limit is not None else None
     return det, {
         'pong': pong,
+        'channel': current_channel,
         'elapsed_s': elapsed,
         'total_csi_packets': total_packets,
         'rate_hz': round(total_packets / max(elapsed, 0.1), 2),
@@ -92,15 +101,7 @@ def main():
         ap.error('lock-packets must be at least 5')
     if args.channel is not None and not 1 <= args.channel <= 13:
         ap.error('channel must be 1..13')
-    serial = sweep.require_serial(ap)
-    binding = (args.port, args.location, args.serial_sha256)
-    sweep.check_binding(*binding)
-    busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', args.port,
-                           args.port.replace('/cu.', '/tty.')], capture_output=True, timeout=5)
-    if busy.returncode != 1 or busy.stdout or busy.stderr:
-        ap.error('port busy or unavailable')
-    with serial.Serial(args.port, 115200, timeout=1.0, write_timeout=1.0, exclusive=True) as stream:
-        sweep.check_binding(*binding)
+    with sweep.bound_serial(ap, args.port, args.location, args.serial_sha256) as stream:
         det, report = stream_csi(
             stream, args.seconds, channel=args.channel, auto_lock=True,
             lock_packets=args.lock_packets, graph=args.graph,

@@ -1,7 +1,11 @@
 import json
 import math
+import shlex
+import subprocess
+import sys
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -10,6 +14,55 @@ from tests.test_motion import packet
 
 
 class ConsoleTest(unittest.TestCase):
+    def test_retune_requires_hardware_and_recalibrates_after_ack(self):
+        st = console.ConsoleState()
+        with self.assertRaises(RuntimeError):
+            st.set_csi_channel(6)
+        for i in range(1150):
+            st.push_csi_line(packet(i))
+        snap = st.snapshot()
+        self.assertEqual(snap["csi_channel"], 6)
+        self.assertIn("2437.000 MHz", tui.render_state(snap, band="csi"))
+        self.assertTrue(snap["calibrated"])
+
+        def reject(channel):
+            raise ValueError("no acknowledgement")
+
+        st.actions["channel"] = reject
+        before = st.snapshot()
+        with self.assertRaises(ValueError):
+            st.set_csi_channel(1)
+        self.assertEqual(st.snapshot(), before)
+        tuned = []
+        st.actions["channel"] = tuned.append
+        st.set_csi_channel(1)
+        self.assertEqual(tuned, [1])
+        self.assertFalse(st.snapshot()["calibrated"])
+        self.assertEqual(st.snapshot()["heatmap"], [])
+        for i in range(1150):
+            st.push_csi_line(packet(i))
+            st.push_csi_line(packet(i).replace(",0,0,6,", ",0,0,1,"))
+        snap = st.snapshot()
+        self.assertEqual(snap["csi_channel"], 1)
+        self.assertEqual(snap["total_packets"], 1150)
+        self.assertTrue(snap["calibrated"])
+
+    def test_shutdown_reaps_silent_csi_command(self):
+        cmd = shlex.join([sys.executable, "-c", "import time; time.sleep(30)"])
+        launched = []
+        popen = subprocess.Popen
+
+        def record(*args, **kwargs):
+            launched.append(popen(*args, **kwargs))
+            return launched[-1]
+
+        with patch.object(console, "start_server") as start, patch("builtins.print"), \
+                patch.object(subprocess, "Popen", side_effect=record):
+            start.return_value.server_address = ("127.0.0.1", 8765)
+            console.main(["--csi-cmd", cmd])
+        self.assertIsNotNone(launched[0].poll())
+        self.assertTrue(launched[0].stdout.closed)
+
     def test_cadence_spectrum_detects_walking_frequency(self):
         fs = 20.0
         scores = [0.03 + 0.025 * math.sin(2 * math.pi * 1.5 * i / fs) for i in range(64)]

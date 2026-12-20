@@ -21,6 +21,18 @@ class FakeSerial:
 
 
 class CsiLiveTest(unittest.TestCase):
+    def test_acknowledgement_must_match_whole_channel(self):
+        ser = FakeSerial([b'OK CH 11\n'])
+        with patch.object(csi_live.time, 'monotonic', side_effect=[0, 1, 4]):
+            with self.assertRaisesRegex(ValueError, "OK CH 1"):
+                csi_live.tune(ser, 1)
+        self.assertEqual(ser.writes, [b'CH 1\n'])
+
+    def test_handshake_reports_firmware_channel_without_tuning(self):
+        ser = FakeSerial([b'boot\n', b'SB/CSI PONG ch=3\r\n'])
+        self.assertEqual(csi_live.handshake(ser), ('SB/CSI PONG ch=3', 3))
+        self.assertEqual(ser.writes, [b'PING\n'])
+
     def test_handshake_channel_and_motion_summary(self):
         lines = [b'SB/CSI PONG ch=11\n', b'OK CH 6\n']
         for i in range(1400):
