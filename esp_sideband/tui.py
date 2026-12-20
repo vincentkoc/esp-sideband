@@ -1,4 +1,4 @@
-"""Compact single-screen terminal tuner for Cardputer Zero and pocket displays (40x12+)."""
+"""Compact single-screen terminal tuner for Cardputer Zero and pocket displays (32..40 cols)."""
 import argparse
 import json
 from pathlib import Path
@@ -21,8 +21,17 @@ def sparkline(values, width=32, lo=None, hi=None):
 
 def render_card(band, energy=None, subg=None, csi_summary=None, width=40):
     """Render one crisp pocket-sized radio screen (fits 40x10 Cardputer Zero terminal)."""
-    w = max(32, width)
+    w = max(30, width)
     sep = "─" * w
+    if band == "menu":
+        return "\n".join([
+            "ESP-SIDEBAND // MENU          RX-ONLY"[:w],
+            sep,
+            "[1] 2.4G SPECTRUM   [4] LORA 915"[:w],
+            "[2] SUB-G 433 MHZ   [5] AIR · SEA"[:w],
+            "[3] WI-FI CSI       [0] HARDWARE"[:w],
+            sep,
+        ])
     if band == "24g" and energy:
         chs = energy["channels"]
         top = max(chs, key=lambda r: r["elevated_pct"])
@@ -56,12 +65,28 @@ def render_card(band, energy=None, subg=None, csi_summary=None, width=40):
             f"RATE {csi_summary.get('events_per_hour', 0):.1f}/hr  {csi_summary['packets']} PKTS"[:w],
             sep,
         ])
+    if band == "lora":
+        return "\n".join([
+            "ESP-SIDEBAND · LORA          RX IDLE"[:w],
+            sep,
+            "915.000 MHz  SF7 BW125 CR4/5"[:w],
+            "SX1262 SYNC 0x1424  MARKER SIDEBAND"[:w],
+            sep,
+        ])
+    if band == "airsea":
+        return "\n".join([
+            "ESP-SIDEBAND · AIR/SEA       RX FEED"[:w],
+            sep,
+            "1090 MHz ADS-B DF17 · 162 MHz AIS"[:w],
+            "PIPE dump1090 / rtl_ais -> airsea"[:w],
+            sep,
+        ])
     return "\n".join([f"ESP-SIDEBAND · {band.upper()}", sep, "STANDBY · RX-ONLY", sep])
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--band", choices=("24g", "subg", "csi"), default="24g")
+    ap.add_argument("--band", choices=("menu", "24g", "subg", "csi", "lora", "airsea"), default="menu")
     ap.add_argument("--energy-json", type=Path)
     ap.add_argument("--subg-json", type=Path)
     ap.add_argument("--csi-json", type=Path)
