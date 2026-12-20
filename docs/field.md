@@ -8,7 +8,7 @@ outside the repo. Do not use the separate Nordic `device` selector for a C6.
 
 With the [qualified ESP-SDR burst image](https://github.com/ESPARGOS/esp-sdr/tree/3ab3b65bb62f2d9427ee33c2c3b627427e729294)
 already loaded on a XIAO ESP32-C6, close other serial clients. Install PySerial
-3.5 alongside requirements.txt. Supply the independently verified macOS callout
+with `python -m pip install '.[usb]'`. Supply the independently verified macOS callout
 port, USB location from PySerial and lowercase SHA-256 of the UTF-8 USB serial
 (no newline). Use the built-in antenna. The XIAO GPIO sequence is board-specific.
 

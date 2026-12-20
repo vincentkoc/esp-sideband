@@ -1,10 +1,9 @@
 # Aircraft and ship message counts
 
 Run from the repository root with Python 3.12+. `esp_sideband.airsea` reads decoder
-text on stdin, not IQ. It uses only the standard library and the ESP-Sideband DF17
-verifier. It opens no radio, network socket or capture file. The external
-receiver handles tuning and demodulation; neither the Nordic board nor the
-SX1262 is the receiver for these modes.
+text on stdin. The external receiver handles tuning and demodulation. By default
+all processing stays local. The optional `--push` flag sends aggregate counts
+to an ESP-Sideband console over HTTP.
 
 ## Try it without a tuner
 
@@ -18,10 +17,25 @@ printf '%s\n' '!AIVDM,1,1,,A,1000000000000000000000000000,0*27' | python3 -m esp
 The second command prints `{"accepted": 1, "mode": "ais", "rejected": 0, "types": {"1": 1}}`.
 One JSON summary appears at EOF or after `--limit N` input lines, including
 rejected lines. The limit is not a timeout. Exit status is 0 for at least one
-accepted record, 1 for none. Counts are messages, **not unique aircraft or
-ships**. Repeats count again. Output excludes payloads, addresses, positions,
+accepted record, 1 for none. Counts are **messages**. Repeats count again.
+Output excludes payloads, addresses, positions,
 callsigns and timestamps. Keep decoder diagnostics separate from the pipe;
 ESP-Sideband cannot control the decoder's logs or network settings.
+
+## Send counts to the console
+
+Run `esp-sideband serve --port 8765` in one terminal and press **5** in the
+browser. In a second terminal, try the synthetic ADS-B record.
+
+```sh
+printf '%s\n' '*8d000000085c15851050cbb850ba;' | esp-sideband airsea adsb --push http://127.0.0.1:8765
+```
+
+The first accepted record updates the console immediately. During a continuous
+feed, each subsequent batch goes out on the next accepted record after one
+second. EOF or the input limit flushes the last batch. The terminal summary
+still covers the full input. Radar dots represent message types. Their layout
+has no geographic meaning.
 
 ## Switch one RTL-SDR between modes
 
