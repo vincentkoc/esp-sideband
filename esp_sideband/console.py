@@ -1,11 +1,11 @@
-"""Unified live web console for ESP-Sideband (Through-Wall CSI Radar, 2.4 GHz map, 433 MHz band)."""
+"""Single-screen dark-OLED radio console for ESP-Sideband (desktop & pocket screens)."""
 import argparse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 from pathlib import Path
-import queue
+import subprocess
 import threading
 import time
 import numpy as np
@@ -14,7 +14,7 @@ from . import motion
 
 
 def cadence_spectrum(scores, sample_hz):
-    """Compute 0.1..4.0 Hz cadence/Doppler magnitude spectrum from recent CSI motion scores."""
+    """Compute 0.1..4.0 Hz cadence magnitude spectrum from recent CSI motion scores."""
     arr = np.asarray(scores, dtype=np.float64)
     if len(arr) < 16 or sample_hz <= 0:
         return {"bins_hz": [], "mags": [], "peak_hz": 0.0, "band": "idle"}
@@ -33,11 +33,11 @@ def cadence_spectrum(scores, sample_hz):
     if peak_mag < 0.004:
         band = "quiet"
     elif 0.15 <= peak_hz <= 0.45:
-        band = "slow/breathing"
+        band = "slow"
     elif 0.8 <= peak_hz <= 2.5:
-        band = "walking/stride"
+        band = "walk"
     else:
-        band = "other-motion"
+        band = "motion"
     return {
         "bins_hz": [round(float(x), 2) for x in f_sel[:32]],
         "mags": [round(float(x), 5) for x in m_sel[:32]],
@@ -48,7 +48,7 @@ def cadence_spectrum(scores, sample_hz):
 
 
 class ConsoleState:
-    """Thread-safe shared state for the live RF console (never stores MACs or raw payloads)."""
+    """Thread-safe radio state with one unified event feed (never stores MACs or raw payloads)."""
     def __init__(self, energy_base=None, energy_active=None, subg_scan=None, source_label="idle"):
         self.lock = threading.Lock()
         self.source_label = source_label
@@ -56,6 +56,7 @@ class ConsoleState:
         self.energy_active = energy_active
         self.subg_scan = subg_scan
         self.marks = []
+        self.feed = deque(maxlen=40)
         self.detector = motion.Detector()
         self.link_filter = motion.LinkFilter(lock_packets=25)
         self.heatmap = deque(maxlen=96)
@@ -65,8 +66,28 @@ class ConsoleState:
         self.total_packets = 0
         self.rate_hz = 0.0
         self.t0 = time.monotonic()
-        self.subscribers = set()
-        self.subg_events = deque(maxlen=20)
+        self._last_motion = False
+        self._seed_feed()
+
+    def _log(self, band, freq, metric, tag):
+        self.feed.appendleft({
+            "t": time.strftime("%H:%M:%S"),
+            "band": band,
+            "freq": freq,
+            "metric": metric,
+            "tag": tag,
+        })
+
+    def _seed_feed(self):
+        if self.subg_scan and self.subg_scan.get("top_peaks"):
+            pk = self.subg_scan["top_peaks"][0]
+            self._log("SUB-G", f"{pk['mhz']:.3f} MHz", f"{pk['max']:.1f} dBm", "PEAK")
+        if self.energy_base and self.energy_base.get("channels"):
+            top = max(self.energy_base["channels"], key=lambda r: r["elevated_pct"])
+            self._log("2.4G", f"{top['mhz']}.000 MHz", f"CH{top['channel']} {top['elevated_pct']:.1f}%", top.get("wifi", "BUSY").upper())
+        if self.energy_active and self.energy_active.get("channels"):
+            top_a = max(self.energy_active["channels"], key=lambda r: r["elevated_pct"])
+            self._log("2.4G", f"{top_a['mhz']}.000 MHz", f"CH{top_a['channel']} {top_a['elevated_pct']:.1f}%", "ACTIVE")
 
     def push_csi_line(self, line):
         pkt = motion.parse(line)
@@ -86,8 +107,8 @@ class ConsoleState:
                     if len(v) == len(self.baseline_vec):
                         self.baseline_vec = 0.985 * self.baseline_vec + 0.015 * v
                         delta = np.abs(v - self.baseline_vec)
-                        if len(delta) > 52:
-                            idx = np.linspace(0, len(delta) - 1, 52).astype(int)
+                        if len(delta) > 32:
+                            idx = np.linspace(0, len(delta) - 1, 32).astype(int)
                             row = delta[idx]
                         else:
                             row = delta
@@ -97,13 +118,17 @@ class ConsoleState:
                     self.scores.append(res)
                     self.raw_score_ring.append(res["score"])
                     latest = res
+                    if res["motion"] and not self._last_motion:
+                        self._log("CSI", "2462.000 MHz", f"DIST {res['score']:.3f}", f"EV#{res['events']:02d}")
+                    self._last_motion = bool(res["motion"])
             return latest
 
-    def add_mark(self, label="walk-through"):
+    def add_mark(self, label="mark"):
         with self.lock:
             ms = self.scores[-1]["ms"] if self.scores else int((time.monotonic() - self.t0) * 1000)
-            entry = {"ms": ms, "label": str(label)[:40], "wall_s": round(time.monotonic() - self.t0, 1)}
+            entry = {"ms": ms, "label": str(label)[:32], "wall_s": round(time.monotonic() - self.t0, 1)}
             self.marks.append(entry)
+            self._log("MARK", f"{entry['wall_s']:.1f}s", entry["label"].upper(), f"#{len(self.marks):02d}")
             return entry
 
     def snapshot(self):
@@ -127,228 +152,200 @@ class ConsoleState:
                 "heatmap": list(self.heatmap),
                 "cadence": cad,
                 "marks": list(self.marks),
+                "feed": list(self.feed)[:6],
                 "energy_base": self.energy_base,
                 "energy_active": self.energy_active,
                 "subg_scan": self.subg_scan,
-                "subg_events": list(self.subg_events),
             }
 
 
 HTML_PAGE = """<!doctype html>
-<html lang="en" data-theme="paper"><head><meta charset="utf-8"/>
+<html lang="en" data-theme="oled"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>ESP-SIDEBAND</title><style>
-:root,[data-theme="paper"]{--bg:#f2eee3;--card:#faf7ee;--ink:#161614;--dim:#6e6a5e;--grid:#dcd6c4;--hi:#e64a19;--hi2:#2d6a4f;--shade1:#e5e0d0;--shade2:#bfb8a4;--shade3:#635f54;--shade4:#161614;}
-[data-theme="dmg"]{--bg:#9bbc0f;--card:#cadc9f;--ink:#0f380f;--dim:#306230;--grid:#8bac0f;--hi:#0f380f;--hi2:#306230;--shade1:#9bbc0f;--shade2:#8bac0f;--shade3:#306230;--shade4:#0f380f;}
-[data-theme="crt"]{--bg:#0e0c09;--card:#16120c;--ink:#ffb000;--dim:#9c6b08;--grid:#2d2210;--hi:#ff4d00;--hi2:#ffb000;--shade1:#22190c;--shade2:#5c3d08;--shade3:#b87a08;--shade4:#ffb000;}
+:root,[data-theme="oled"]{--bg:#000000;--fg:#e8ece8;--dim:#5b6460;--line:#1b201e;--hi:#ff6b00;--ok:#38e07b;--p1:#0f1412;--p2:#26322d;--p3:#597367;--p4:#c8d8cf;}
+[data-theme="amber"]{--bg:#000000;--fg:#ffb000;--dim:#7d5500;--line:#261a00;--hi:#ff4500;--ok:#ffb000;--p1:#171000;--p2:#402b00;--p3:#996800;--p4:#ffb000;}
+[data-theme="flipper"]{--bg:#000000;--fg:#ff8200;--dim:#7c3e00;--line:#261300;--hi:#ffd000;--ok:#ff8200;--p1:#1a0d00;--p2:#4d2600;--p3:#b35900;--p4:#ff8200;}
+[data-theme="dmg"]{--bg:#cadc9f;--fg:#0f380f;--dim:#306230;--line:#8bac0f;--hi:#0f380f;--ok:#306230;--p1:#9bbc0f;--p2:#8bac0f;--p3:#306230;--p4:#0f380f;}
+[data-theme="paper"]{--bg:#f4f1e8;--fg:#141412;--dim:#706c60;--line:#d6d0c0;--hi:#e04416;--ok:#1f6f4a;--p1:#e7e2d3;--p2:#c5beaa;--p3:#6b6659;--p4:#141412;}
 *{box-sizing:border-box;border-radius:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:12px/1.4 ui-monospace,"SF Mono","Menlo","Consolas",monospace;font-variant-numeric:tabular-nums;-webkit-font-smoothing:none}
-.wrap{max-width:1240px;margin:0 auto;padding:14px}
-header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:10px 14px;margin-bottom:12px}
-.brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:14px;letter-spacing:1.4px}
-.led{width:10px;height:10px;background:var(--hi2);border:2px solid var(--ink);display:inline-block}
-.led.hot{background:var(--hi)}
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.tag{border:2px solid var(--ink);padding:2px 8px;font-weight:700;font-size:11px;letter-spacing:.6px;background:var(--bg)}
-.tag.inv{background:var(--ink);color:var(--card)}
-.tag.hot{background:var(--hi);color:#fff;border-color:var(--ink)}
-button{font:700 11px/1 inherit;letter-spacing:.6px;padding:5px 10px;border:2px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
-button:active{transform:translate(2px,2px);box-shadow:none}
-button.pri{background:var(--ink);color:var(--card)}
-button.on{background:var(--hi);color:#fff}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:900px){.grid{grid-template-columns:1fr}}
-.card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px 14px}
-.card.full{grid-column:1 / -1}
-.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:2px solid var(--ink);padding-bottom:6px;margin-bottom:12px}
-.head h2{margin:0;font-size:12px;letter-spacing:1.2px;text-transform:uppercase}
-.meta{font-size:11px;color:var(--dim);white-space:nowrap}
-canvas{width:100%;display:block;border:2px solid var(--ink);background:var(--bg);image-rendering:pixelated}
-.subgrid{display:grid;grid-template-columns:1.55fr 1fr;gap:12px;margin-top:9px}
-@media(max-width:760px){.subgrid{grid-template-columns:1fr}}
-.meters{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:9px}
-@media(max-width:760px){.meters{grid-template-columns:repeat(2,1fr)}}
-.cell{border:2px solid var(--ink);background:var(--bg);padding:6px 8px}
-.cell .k{font-size:10px;color:var(--dim);letter-spacing:.8px;text-transform:uppercase}
-.cell .v{font-size:15px;font-weight:700;margin-top:2px}
-.cap{display:flex;justify-content:space-between;font-size:10px;color:var(--dim);margin-top:5px;letter-spacing:.5px}
-</style></head><body><div class="wrap">
-<header>
-  <div class="brand"><span class="led" id="led"></span>ESP-SIDEBAND</div>
-  <div class="bar">
-    <span class="tag">RX-ONLY</span>
-    <span class="tag" id="srcTag">--</span>
-    <span class="tag" id="rateTag">0.0 HZ</span>
-    <span class="tag inv" id="stateTag">WAIT</span>
-    <button class="pri" onclick="markWalk()">+ MARK</button>
-    <button id="sfxBtn" onclick="toggleSfx()">SFX OFF</button>
-    <button onclick="setTheme('paper')">PAPER</button>
-    <button onclick="setTheme('dmg')">DMG</button>
-    <button onclick="setTheme('crt')">CRT</button>
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:12px/1.35 ui-monospace,"SF Mono","Menlo","Consolas",monospace;font-variant-numeric:tabular-nums}
+.app{display:grid;grid-template-rows:auto auto 1fr auto;height:100vh;max-width:1180px;margin:0 auto;padding:12px 16px;gap:10px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
+.id{display:flex;align-items:center;gap:8px;font-weight:700;letter-spacing:1.6px;font-size:12px}
+.dot{width:7px;height:7px;background:var(--ok);display:inline-block}
+.dot.hot{background:var(--hi)}
+.bands{display:flex;gap:2px;flex-wrap:wrap}
+.tab{background:none;border:1px solid transparent;color:var(--dim);font:700 11px/1 inherit;letter-spacing:.9px;padding:5px 9px;cursor:pointer}
+.tab:hover{color:var(--fg)}
+.tab.on{color:var(--bg);background:var(--fg);border-color:var(--fg)}
+.ctl{display:flex;gap:6px;align-items:center}
+.btn{background:none;border:1px solid var(--line);color:var(--dim);font:700 10px/1 inherit;letter-spacing:.8px;padding:5px 8px;cursor:pointer}
+.btn:hover,.btn.on{color:var(--fg);border-color:var(--fg)}
+.btn.hi{color:var(--hi);border-color:var(--hi)}
+.tuner{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:2px 0}
+.freq{font-size:34px;font-weight:700;letter-spacing:1px;line-height:1}
+.freq small{font-size:13px;font-weight:600;color:var(--dim);margin-left:6px;letter-spacing:1.2px}
+.rinfo{text-align:right;font-size:11px;color:var(--dim);letter-spacing:.6px;line-height:1.5}
+.rinfo b{color:var(--fg)}
+.rinfo .hot{color:var(--hi)}
+.stage{position:relative;min-height:0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-direction:column}
+canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.feed{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end;padding-top:2px}
+.rows{display:flex;flex-direction:column;gap:3px;min-height:52px}
+.row{display:grid;grid-template-columns:64px 54px 104px 1fr auto;gap:10px;font-size:11px;color:var(--dim)}
+.row:first-child{color:var(--fg)}
+.row .b{color:var(--hi);font-weight:700}
+.row .tag{color:var(--fg);letter-spacing:.6px}
+.keys{font-size:10px;color:var(--dim);letter-spacing:.7px;white-space:nowrap}
+@media(max-width:560px){.app{padding:6px 8px;gap:4px}.top{gap:6px;padding-bottom:5px}.freq{font-size:18px}.freq small{font-size:10px}.rinfo,.keys,.id span.name,#sfxBtn,#abBtn{display:none}.tab{padding:3px 5px;font-size:10px;letter-spacing:.3px}.btn{padding:3px 5px;font-size:9px}.rows{min-height:26px;gap:1px}.row{grid-template-columns:42px 84px 1fr;gap:6px;font-size:10px}.row:nth-child(n+3),.row .ts,.row .tag{display:none}}
+</style></head><body><div class="app">
+<header class="top">
+  <div class="id"><span class="dot" id="dot"></span><span class="name">ESP-SIDEBAND</span></div>
+  <nav class="bands" id="bands">
+    <button class="tab on" data-b="24g" onclick="setBand('24g')">1 2.4G</button>
+    <button class="tab" data-b="subg" onclick="setBand('subg')">2 SUB-G</button>
+    <button class="tab" data-b="csi" onclick="setBand('csi')">3 CSI</button>
+    <button class="tab" data-b="lora" onclick="setBand('lora')">4 LORA</button>
+    <button class="tab" data-b="airsea" onclick="setBand('airsea')">5 AIR·SEA</button>
+  </nav>
+  <div class="ctl">
+    <button class="btn" id="abBtn" onclick="toggleAB()">A/B</button>
+    <button class="btn" onclick="markNow()">MARK</button>
+    <button class="btn" id="sfxBtn" onclick="toggleSfx()">SFX</button>
+    <button class="btn" id="thmBtn" onclick="nextTheme()">OLED</button>
   </div>
 </header>
-<div class="grid">
-  <section class="card full">
-    <div class="head"><h2>01 // THROUGH-WALL WI-FI CSI</h2><span class="meta" id="csiMeta">WAITING FOR STREAM</span></div>
-    <canvas id="heatCanvas" width="960" height="124"></canvas>
-    <div class="subgrid">
-      <div><canvas id="traceCanvas" width="600" height="114"></canvas><div class="cap"><span>MOTION DISTANCE</span><span>DASH = THRESHOLD</span></div></div>
-      <div><canvas id="cadCanvas" width="360" height="114"></canvas><div class="cap"><span>0.1 HZ</span><span>CADENCE FFT (WALK 0.8-2.5 HZ)</span><span>4.0 HZ</span></div></div>
-    </div>
-    <div class="meters">
-      <div class="cell"><div class="k">EVENTS</div><div class="v" id="evCount">00</div></div>
-      <div class="cell"><div class="k">THRESHOLD</div><div class="v" id="thrVal">--</div></div>
-      <div class="cell"><div class="k">SCORE</div><div class="v" id="curScore">--</div></div>
-      <div class="cell"><div class="k">CADENCE</div><div class="v" id="cadPeak">--</div></div>
-      <div class="cell"><div class="k">MARKS</div><div class="v" id="markCount">00</div></div>
-    </div>
-  </section>
-  <section class="card">
-    <div class="head"><h2>02 // 2.4 GHZ CHANNELS</h2><span class="meta" id="eMeta">NO SWEEP</span></div>
-    <canvas id="energyCanvas" width="540" height="172"></canvas>
-    <div class="cap"><span>ZIGBEE 11-26</span><span>SOLID=BASE · ACCENT=ACTIVE</span></div>
-  </section>
-  <section class="card">
-    <div class="head"><h2>03 // 433 MHZ SUB-G</h2><span class="meta" id="sMeta">NO SCAN</span></div>
-    <canvas id="subgCanvas" width="540" height="172"></canvas>
-    <div class="cap"><span id="sLo">432.80</span><span>CC1101 RSSI · PEAK / MEDIAN</span><span id="sHi">434.80</span></div>
-  </section>
-</div></div>
-<script>
-var SFX=false,LAST_EV=0,LAST_ST=null;
+<section class="tuner">
+  <div class="freq"><span id="freqVal">2462.000</span><small id="freqUnit">MHZ</small></div>
+  <div class="rinfo" id="rinfo"><b>RX-ONLY</b> · PASSIVE<br/>READY</div>
+</section>
+<section class="stage"><canvas id="scope" width="1080" height="440"></canvas></section>
+<footer class="feed">
+  <div class="rows" id="feedRows"></div>
+  <div class="keys">[1-5] BAND · [M] MARK · [T] THEME · [S] SFX</div>
+</footer>
+</div><script>
+var THEMES=["oled","amber","flipper","dmg","paper"],TI=0,BAND="24g",SHOW_AB=true,SFX=false,LAST_EV=0,ST=null;
 function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim();}
-function setTheme(t){document.documentElement.setAttribute("data-theme",t);if(LAST_ST)render(LAST_ST);}
-function bleep(hz,ms){if(!SFX)return;try{var a=new (window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.type="square";o.frequency.value=hz;g.gain.value=0.05;o.connect(g);g.connect(a.destination);o.start();setTimeout(function(){o.stop();a.close();},ms);}catch(e){}}
-function toggleSfx(){SFX=!SFX;var b=document.getElementById("sfxBtn");b.textContent=SFX?"SFX ON":"SFX OFF";b.className=SFX?"on":"";if(SFX)bleep(880,55);}
-function drawGrid(ctx,w,h,nx,ny){
-  ctx.strokeStyle=css("--grid");ctx.lineWidth=1;
-  for(var i=1;i<nx;i++){var x=Math.round(i*w/nx)+0.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}
-  for(var j=1;j<ny;j++){var y=Math.round(j*h/ny)+0.5;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
-}
-function drawHeatmap(rows){
-  var c=document.getElementById("heatCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
-  if(!rows||!rows.length){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("NO CSI FRAMES",12,24);return;}
-  var pal=[css("--bg"),css("--shade1"),css("--shade2"),css("--shade3"),css("--shade4"),css("--hi")];
-  var cols=rows.length,nSub=26,cw=Math.floor(c.width/Math.max(cols,64)),ch=Math.floor(c.height/nSub);
-  var ox=c.width-cols*cw;
-  for(var x=0;x<cols;x++){
-    var row=rows[x],step=Math.max(1,Math.floor(row.length/nSub));
-    for(var y=0;y<nSub;y++){
-      var v=row[Math.min(row.length-1,y*step)];
-      var q=v<0.006?0:v<0.015?1:v<0.028?2:v<0.045?3:v<0.068?4:5;
-      if(q===0)continue;
-      ctx.fillStyle=pal[q];
-      ctx.fillRect(ox+x*cw,c.height-(y+1)*ch,Math.max(1,cw-1),Math.max(1,ch-1));
-    }
-  }
-}
-function drawTrace(scores,thr){
-  var c=document.getElementById("traceCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
-  drawGrid(ctx,c.width,c.height,8,4);
-  if(!scores||!scores.length){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("CALIBRATING (10S)",12,24);return;}
-  var maxY=Math.max((thr||0.06)*2.1,0.08);scores.forEach(function(s){if(s.score>maxY)maxY=s.score*1.12;});
-  var pad=10,w=c.width-20,h=c.height-20;
-  function xAt(i){return Math.round(pad+(i/Math.max(1,scores.length-1))*w);}
-  function yAt(v){return Math.round(pad+h-(v/maxY)*h);}
-  scores.forEach(function(s,i){if(s.motion){ctx.fillStyle=css("--shade1");ctx.fillRect(xAt(i)-2,pad,4,h);}});
-  if(thr){var yt=yAt(thr)+0.5;ctx.strokeStyle=css("--hi");ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(pad,yt);ctx.lineTo(pad+w,yt);ctx.stroke();ctx.setLineDash([]);}
-  ctx.strokeStyle=css("--ink");ctx.lineWidth=2;ctx.beginPath();
-  scores.forEach(function(s,i){var x=xAt(i),y=yAt(s.score);if(i===0)ctx.moveTo(x,y);else{ctx.lineTo(x,y);}});ctx.stroke();
-}
-function drawCadence(cad){
-  var c=document.getElementById("cadCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
-  drawGrid(ctx,c.width,c.height,6,4);
-  if(!cad||!cad.bins_hz||!cad.bins_hz.length){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("FFT WARMUP",12,24);return;}
-  var maxM=0.015;cad.mags.forEach(function(v){if(v>maxM)maxM=v*1.1;});
-  var pad=12,w=c.width-24,h=c.height-24,n=cad.bins_hz.length,bw=Math.floor(w/n);
-  var segH=6,gap=2;
-  cad.bins_hz.forEach(function(hz,i){
-    var bh=Math.round((cad.mags[i]/maxM)*h);
-    var segs=Math.max(1,Math.floor(bh/(segH+gap)));
-    var col=(hz>=0.8&&hz<=2.5)?css("--hi"):css("--ink");
-    ctx.fillStyle=col;
-    for(var s=0;s<segs;s++){ctx.fillRect(pad+i*bw,c.height-pad-(s+1)*(segH+gap),Math.max(3,bw-3),segH);}
-  });
-}
-function drawEnergy(base,act){
-  var c=document.getElementById("energyCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
-  drawGrid(ctx,c.width,c.height,8,4);
-  if(!base||!base.channels){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("LOAD --energy-json",12,24);return;}
-  var chs=base.channels,padL=14,padR=14,padT=24,padB=22,w=c.width-padL-padR,h=c.height-padT-padB,slot=w/chs.length;
+function bleep(hz,ms){if(!SFX)return;try{var a=new(window.AudioContext||window.webkitAudioContext)(),o=a.createOscillator(),g=a.createGain();o.type="square";o.frequency.value=hz;g.gain.value=0.04;o.connect(g);g.connect(a.destination);o.start();setTimeout(function(){o.stop();a.close();},ms);}catch(e){}}
+function nextTheme(){TI=(TI+1)%THEMES.length;var t=THEMES[TI];document.documentElement.setAttribute("data-theme",t);document.getElementById("thmBtn").textContent=t.toUpperCase();bleep(740,35);if(ST)draw(ST);}
+function toggleSfx(){SFX=!SFX;var b=document.getElementById("sfxBtn");b.className=SFX?"btn hi":"btn";if(SFX)bleep(880,45);}
+function toggleAB(){SHOW_AB=!SHOW_AB;var b=document.getElementById("abBtn");b.className=SHOW_AB?"btn on":"btn";if(ST)draw(ST);}
+function setBand(b){BAND=b;document.querySelectorAll(".tab").forEach(function(el){el.className=el.getAttribute("data-b")===b?"tab on":"tab";});bleep(520,25);if(ST)draw(ST);}
+function grid(ctx,w,h,nx,ny){ctx.strokeStyle=css("--line");ctx.lineWidth=1;for(var i=1;i<nx;i++){var x=Math.round(i*w/nx)+0.5;ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}for(var j=1;j<ny;j++){var y=Math.round(j*h/ny)+0.5;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}}
+function draw24g(ctx,w,h,st){
+  var base=st.energy_base,act=SHOW_AB?st.energy_active:null;
+  document.getElementById("freqVal").textContent="2405–2480";
+  document.getElementById("freqUnit").textContent="MHZ · 2.4G";
+  if(!base||!base.channels){document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · C6 ESP-SDR<br/>NO SWEEP LOADED";ctx.fillStyle=css("--dim");ctx.font="13px monospace";ctx.fillText("NO 2.4 GHZ SWEEP LOADED (--energy-json)",20,36);return;}
+  var chs=base.channels,clips=chs.reduce(function(a,r){return a+(r.clipped||0);},0);
+  document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · C6 GAIN "+(base.gain_index!=null?base.gain_index:"?")+" · "+clips+" CLIP<br/>"+(act?"BASE (FG) VS ACTIVE (HI)":"BASELINE 16-US WINDOWS");
+  var pL=34,pR=20,pT=34,pB=34,pw=w-pL-pR,ph=h-pT-pB,slot=pw/chs.length;
+  grid(ctx,w,h,16,5);
   [[0,4,"WIFI 1"],[5,9,"WIFI 6"],[10,14,"WIFI 11"]].forEach(function(b){
-    var x0=Math.round(padL+b[0]*slot),x1=Math.round(padL+b[1]*slot)-2;
-    ctx.strokeStyle=css("--dim");ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x0,16);ctx.lineTo(x0,12);ctx.lineTo(x1,12);ctx.lineTo(x1,16);ctx.stroke();
-    ctx.fillStyle=css("--dim");ctx.font="10px monospace";ctx.fillText(b[2],x0+4,10);
+    var x0=Math.round(pL+b[0]*slot),x1=Math.round(pL+b[1]*slot)-4;
+    ctx.strokeStyle=css("--dim");ctx.beginPath();ctx.moveTo(x0,24);ctx.lineTo(x0,18);ctx.lineTo(x1,18);ctx.lineTo(x1,24);ctx.stroke();
+    ctx.fillStyle=css("--dim");ctx.font="11px monospace";ctx.fillText(b[2],x0+6,14);
   });
   var actMap={};if(act&&act.channels)act.channels.forEach(function(r){actMap[r.channel]=r;});
-  var maxPct=35;chs.forEach(function(r){if(r.elevated_pct>maxPct)maxPct=r.elevated_pct*1.12;});
-  if(act&&act.channels)act.channels.forEach(function(r){if(r.elevated_pct>maxPct)maxPct=r.elevated_pct*1.12;});
+  var maxP=35;chs.forEach(function(r){if(r.elevated_pct>maxP)maxP=r.elevated_pct*1.12;});
+  if(act&&act.channels)act.channels.forEach(function(r){if(r.elevated_pct>maxP)maxP=r.elevated_pct*1.12;});
+  var seg=6,gap=2;
   chs.forEach(function(r,i){
-    var x=Math.round(padL+i*slot+2),bw=act?Math.max(4,Math.floor(slot*0.38)):Math.max(6,Math.floor(slot*0.68));
-    var bh=Math.round((r.elevated_pct/maxPct)*h);
-    ctx.fillStyle=css("--ink");ctx.fillRect(x,padT+h-bh,bw,bh);
+    var x=Math.round(pL+i*slot+5),bw=act?Math.max(8,Math.floor(slot*0.36)):Math.max(12,Math.floor(slot*0.66));
+    var bh=Math.round((r.elevated_pct/maxP)*ph),nseg=Math.max(r.elevated_pct>0?1:0,Math.floor(bh/(seg+gap)));
+    ctx.fillStyle=css("--fg");
+    for(var s=0;s<nseg;s++)ctx.fillRect(x,pT+ph-(s+1)*(seg+gap),bw,seg);
     if(act&&actMap[r.channel]){
-      var ah=Math.round((actMap[r.channel].elevated_pct/maxPct)*h);
-      ctx.fillStyle=css("--hi");ctx.fillRect(x+bw+1,padT+h-ah,bw,ah);
+      var ap=actMap[r.channel].elevated_pct,ah=Math.round((ap/maxP)*ph),aseg=Math.max(ap>0?1:0,Math.floor(ah/(seg+gap)));
+      ctx.fillStyle=css("--hi");
+      for(var s=0;s<aseg;s++)ctx.fillRect(x+bw+3,pT+ph-(s+1)*(seg+gap),bw,seg);
     }
-    ctx.fillStyle=css("--ink");ctx.font="10px monospace";ctx.fillText(String(r.channel),x+1,c.height-6);
+    ctx.fillStyle=css("--dim");ctx.font="11px monospace";ctx.fillText(String(r.channel),x+2,h-12);
   });
-  var clips=chs.reduce(function(a,r){return a+(r.clipped||0);},0);
-  document.getElementById("eMeta").textContent="GAIN "+(base.gain_index!=null?base.gain_index:"?")+" · "+clips+" CLIP";
 }
-function drawSubg(scan){
-  var c=document.getElementById("subgCanvas"),ctx=c.getContext("2d");
-  ctx.fillStyle=css("--bg");ctx.fillRect(0,0,c.width,c.height);
-  drawGrid(ctx,c.width,c.height,8,4);
-  if(!scan||!scan.channels){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("LOAD --subg-json",12,24);return;}
-  var chs=scan.channels,pad=14,w=c.width-28,h=c.height-28,lo=-104,hi=-62;
-  function yAt(v){return Math.round(pad+h-((Math.max(lo,Math.min(hi,v))-lo)/(hi-lo))*h);}
-  function xAt(i){return Math.round(pad+(i/Math.max(1,chs.length-1))*w);}
+function drawSubg(ctx,w,h,st){
+  var scan=st.subg_scan;
+  var top=(scan&&scan.top_peaks&&scan.top_peaks[0])||null;
+  document.getElementById("freqVal").textContent=top?top.mhz.toFixed(3):"433.920";
+  document.getElementById("freqUnit").textContent="MHZ · SUB-G";
+  if(!scan||!scan.channels){document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · CC1101<br/>NO BAND SCAN";ctx.fillStyle=css("--dim");ctx.font="13px monospace";ctx.fillText("NO 433 MHZ SCAN LOADED (--subg-json)",20,36);return;}
+  document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · CC1101 FLOOR "+scan.band_median_dbm+" DBM<br/>PEAK "+(top?(top.mhz.toFixed(2)+" MHZ · <span class=hot>"+top.max+" DBM</span>"):"--");
+  grid(ctx,w,h,10,5);
+  var chs=scan.channels,pL=42,pR=20,pT=24,pB=32,pw=w-pL-pR,ph=h-pT-pB,lo=-104,hi=-60;
+  function xAt(i){return Math.round(pL+(i/Math.max(1,chs.length-1))*pw);}
+  function yAt(v){return Math.round(pT+ph-((Math.max(lo,Math.min(hi,v))-lo)/(hi-lo))*ph);}
   var yf=yAt(scan.band_median_dbm)+0.5;
-  ctx.strokeStyle=css("--dim");ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(pad,yf);ctx.lineTo(pad+w,yf);ctx.stroke();ctx.setLineDash([]);
-  ctx.fillStyle=css("--shade1");ctx.beginPath();
-  chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.max);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
-  ctx.lineTo(xAt(chs.length-1),yf);ctx.lineTo(xAt(0),yf);ctx.closePath();ctx.fill();
-  ctx.strokeStyle=css("--dim");ctx.lineWidth=2;ctx.beginPath();
-  chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.median);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
-  ctx.strokeStyle=css("--ink");ctx.lineWidth=2;ctx.beginPath();
-  chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.max);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
-  var top=(scan.top_peaks&&scan.top_peaks[0])||null;
-  if(top){
-    var ti=chs.findIndex(function(r){return r.mhz===top.mhz;});
-    if(ti>=0){ctx.fillStyle=css("--hi");ctx.fillRect(xAt(ti)-3,yAt(top.max)-3,7,7);}
+  ctx.strokeStyle=css("--dim");ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(pL,yf);ctx.lineTo(pL+pw,yf);ctx.stroke();ctx.setLineDash([]);
+  var ismIdx=chs.findIndex(function(r){return Math.abs(r.mhz-433.92)<=0.03;});
+  if(ismIdx>=0){var xi=xAt(ismIdx)+0.5;ctx.strokeStyle=css("--line");ctx.beginPath();ctx.moveTo(xi,pT);ctx.lineTo(xi,pT+ph);ctx.stroke();ctx.fillStyle=css("--dim");ctx.font="10px monospace";ctx.fillText("433.92 ISM",xi+5,pT+12);}
+  ctx.fillStyle=css("--p1");ctx.beginPath();chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.max);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.lineTo(xAt(chs.length-1),yf);ctx.lineTo(xAt(0),yf);ctx.closePath();ctx.fill();
+  ctx.strokeStyle=css("--dim");ctx.lineWidth=1.5;ctx.beginPath();chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.median);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
+  ctx.strokeStyle=css("--fg");ctx.lineWidth=2;ctx.beginPath();chs.forEach(function(r,i){var x=xAt(i),y=yAt(r.max);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
+  if(top){var ti=chs.findIndex(function(r){return r.mhz===top.mhz;});if(ti>=0){ctx.fillStyle=css("--hi");ctx.fillRect(xAt(ti)-3,yAt(top.max)-3,7,7);}}
+  ctx.fillStyle=css("--dim");ctx.font="11px monospace";
+  ctx.fillText(chs[0].mhz.toFixed(2)+" MHZ",pL,h-10);
+  ctx.fillText(chs[chs.length-1].mhz.toFixed(2)+" MHZ",pL+pw-74,h-10);
+  ctx.fillText("-60",6,pT+8);ctx.fillText("-104",4,pT+ph);
+}
+function drawCsi(ctx,w,h,st){
+  document.getElementById("freqVal").textContent="2462.000";
+  document.getElementById("freqUnit").textContent="MHZ · CH11 CSI";
+  var stateTxt=!st.calibrated?"CALIBRATING":(st.latest&&st.latest.motion?"<span class=hot>MOTION</span>":"QUIET");
+  document.getElementById("rinfo").innerHTML="<b>"+stateTxt+"</b> · "+(st.rate_hz||0).toFixed(1)+" HZ · "+st.total_packets+" PKTS<br/>THR "+(st.threshold!=null?st.threshold.toFixed(4):"--")+" · EV "+(st.latest?st.latest.events:0);
+  var split=Math.round(h*0.56);
+  var rows=st.heatmap||[],pal=[css("--bg"),css("--p1"),css("--p2"),css("--p3"),css("--p4"),css("--hi")];
+  if(rows.length){
+    var cols=rows.length,nSub=rows[0].length||1,cw=Math.max(3,Math.floor(w/Math.max(cols,72))),ch=Math.max(2,Math.floor((split-10)/nSub));
+    var ox=w-cols*cw;
+    for(var x=0;x<cols;x++){var row=rows[x];for(var y=0;y<row.length;y++){
+      var v=row[y],q=v<0.006?0:v<0.015?1:v<0.028?2:v<0.045?3:v<0.068?4:5;if(q===0)continue;
+      ctx.fillStyle=pal[q];ctx.fillRect(ox+x*cw,split-6-(y+1)*ch,Math.max(1,cw-1),Math.max(1,ch-1));
+    }}
   }
-  document.getElementById("sLo").textContent=chs[0].mhz.toFixed(2)+" MHZ";
-  document.getElementById("sHi").textContent=chs[chs.length-1].mhz.toFixed(2)+" MHZ";
-  document.getElementById("sMeta").textContent="FLOOR "+scan.band_median_dbm+" DBM"+(top?" · PK "+top.mhz+" ("+top.max+")":"");
+  ctx.strokeStyle=css("--line");ctx.beginPath();ctx.moveTo(0,split+0.5);ctx.lineTo(w,split+0.5);ctx.stroke();
+  var scores=st.scores||[],thr=st.threshold;
+  if(!scores.length){ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("WAITING FOR CSI STREAM",18,split+28);return;}
+  var pL=16,pR=16,pT=split+14,pB=16,pw=w-pL-pR,ph=h-pT-pB;
+  var maxY=Math.max((thr||0.06)*2.1,0.08);scores.forEach(function(s){if(s.score>maxY)maxY=s.score*1.12;});
+  function xAt(i){return Math.round(pL+(i/Math.max(1,scores.length-1))*pw);}
+  function yAt(v){return Math.round(pT+ph-(v/maxY)*ph);}
+  scores.forEach(function(s,i){if(s.motion){ctx.fillStyle=css("--p1");ctx.fillRect(xAt(i)-2,pT,4,ph);}});
+  if(thr){var yt=yAt(thr)+0.5;ctx.strokeStyle=css("--hi");ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(pL,yt);ctx.lineTo(pL+pw,yt);ctx.stroke();ctx.setLineDash([]);}
+  ctx.strokeStyle=css("--fg");ctx.lineWidth=2;ctx.beginPath();scores.forEach(function(s,i){var x=xAt(i),y=yAt(s.score);if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});ctx.stroke();
 }
-function pad2(n){return n<10?"0"+n:String(n);}
-function render(st){
-  LAST_ST=st;
-  document.getElementById("srcTag").textContent=String(st.source||"--").toUpperCase();
-  document.getElementById("rateTag").textContent=(st.rate_hz||0).toFixed(1)+" HZ";
-  var sp=document.getElementById("stateTag"),led=document.getElementById("led");
-  if(!st.calibrated){sp.textContent="CAL";sp.className="tag";led.className="led";}
-  else if(st.latest&&st.latest.motion){sp.textContent="MOTION";sp.className="tag hot";led.className="led hot";}
-  else{sp.textContent="QUIET";sp.className="tag inv";led.className="led";}
-  var ev=st.latest?st.latest.events:0;
-  if(ev>LAST_EV){bleep(660,70);LAST_EV=ev;}
-  document.getElementById("evCount").textContent=pad2(ev);
-  document.getElementById("thrVal").textContent=st.threshold!=null?st.threshold.toFixed(4):"--";
-  document.getElementById("curScore").textContent=st.latest?st.latest.score.toFixed(4):"--";
-  document.getElementById("cadPeak").textContent=st.cadence?(st.cadence.peak_hz.toFixed(2)+" HZ"):"--";
-  document.getElementById("markCount").textContent=pad2((st.marks||[]).length);
-  document.getElementById("csiMeta").textContent=st.total_packets+" PKTS · "+(st.calibrated?"LOCKED":"WARMUP");
-  drawHeatmap(st.heatmap);drawTrace(st.scores,st.threshold);drawCadence(st.cadence);
-  drawEnergy(st.energy_base,st.energy_active);drawSubg(st.subg_scan);
+function drawStandby(ctx,w,h,freq,unit,line1,line2,msg){
+  document.getElementById("freqVal").textContent=freq;
+  document.getElementById("freqUnit").textContent=unit;
+  document.getElementById("rinfo").innerHTML="<b>"+line1+"</b><br/>"+line2;
+  grid(ctx,w,h,10,5);
+  ctx.fillStyle=css("--dim");ctx.font="13px monospace";ctx.fillText(msg,24,Math.round(h/2));
 }
-async function poll(){try{var r=await fetch("/api/state");render(await r.json());}catch(e){}}
-async function markWalk(){bleep(1040,45);await fetch("/api/mark",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:"walk-through"})});poll();}
-poll();setInterval(poll,350);
+function draw(st){
+  ST=st;
+  var hot=Boolean(st.latest&&st.latest.motion);
+  document.getElementById("dot").className=hot?"dot hot":"dot";
+  var ev=st.latest?st.latest.events:0;if(ev>LAST_EV){bleep(660,55);LAST_EV=ev;}
+  var c=document.getElementById("scope"),ctx=c.getContext("2d");
+  var dpr=window.devicePixelRatio||1,cw=Math.max(200,c.clientWidth),ch=Math.max(90,c.clientHeight);
+  if(c.width!==Math.round(cw*dpr)||c.height!==Math.round(ch*dpr)){c.width=Math.round(cw*dpr);c.height=Math.round(ch*dpr);}
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle=css("--bg");ctx.fillRect(0,0,cw,ch);
+  document.getElementById("abBtn").style.display=(BAND==="24g"&&st.energy_active)?"inline-block":"none";
+  if(BAND==="24g")draw24g(ctx,cw,ch,st);
+  else if(BAND==="subg")drawSubg(ctx,cw,ch,st);
+  else if(BAND==="csi")drawCsi(ctx,cw,ch,st);
+  else if(BAND==="lora")drawStandby(ctx,cw,ch,"915.000","MHZ · LORA","SX1262 RX PROFILE","SF7 · BW125 · CR4/5 · IDLE","STANDBY — ATTACH BOUND XIAO NRF52840 + SX1262 TO LISTEN");
+  else drawStandby(ctx,cw,ch,"1090.000","MHZ · AIR/SEA","ADS-B DF17 / AIS AIVDM","EXTERNAL RTL-SDR INPUT","STANDBY — PIPE dump1090 OR rtl_ais INTO esp_sideband.airsea");
+  var fr=document.getElementById("feedRows");
+  var items=(st.feed||[]).slice(0,4);
+  fr.innerHTML=items.length?items.map(function(x){return "<div class=row><span class=ts>"+x.t+"</span><span class=b>"+x.band+"</span><span>"+x.freq+"</span><span>"+x.metric+"</span><span class=tag>"+x.tag+"</span></div>";}).join(""):"<div class=row><span class=ts>--:--:--</span><span class=b>IDLE</span><span>--</span><span>NO EVENTS YET</span><span class=tag>RX</span></div>";
+}
+async function poll(){try{var r=await fetch("/api/state");draw(await r.json());}catch(e){}}
+async function markNow(){bleep(980,35);await fetch("/api/mark",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:BAND+"-mark"})});poll();}
+window.addEventListener("keydown",function(e){if(e.target.tagName==="INPUT")return;var k=e.key.toLowerCase();if(k==="1")setBand("24g");else if(k==="2")setBand("subg");else if(k==="3")setBand("csi");else if(k==="4")setBand("lora");else if(k==="5")setBand("airsea");else if(k==="m")markNow();else if(k==="t")nextTheme();else if(k==="s")toggleSfx();});
+var params=new URLSearchParams(location.search);if(params.get("band"))setBand(params.get("band"));if(params.get("theme")){var idx=THEMES.indexOf(params.get("theme"));if(idx>=0){TI=idx;document.documentElement.setAttribute("data-theme",THEMES[TI]);document.getElementById("thmBtn").textContent=THEMES[TI].toUpperCase();}}
+window.addEventListener("resize",function(){if(ST)draw(ST);});poll();setInterval(poll,350);
 </script></body></html>"""
 
 
@@ -367,9 +364,10 @@ def make_handler(state):
             self.wfile.write(data)
 
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
                 self._send(200, "text/html; charset=utf-8", HTML_PAGE)
-            elif self.path == "/api/state":
+            elif path == "/api/state":
                 self._send(200, "application/json", json.dumps(state.snapshot(), allow_nan=False))
             else:
                 self._send(404, "application/json", '{"error":"not found"}')
@@ -382,7 +380,7 @@ def make_handler(state):
                     body = json.loads(raw.decode("utf-8")) if raw else {}
                 except ValueError:
                     body = {}
-                entry = state.add_mark(body.get("label", "walk-through"))
+                entry = state.add_mark(body.get("label", "mark"))
                 self._send(200, "application/json", json.dumps(entry))
             else:
                 self._send(404, "application/json", '{"error":"not found"}')
@@ -390,7 +388,7 @@ def make_handler(state):
 
 
 def generate_demo_stream(state, stop_event, step_s=0.05):
-    """Feed a realistic synthetic through-wall CSI stream (calibration + periodic 1.45 Hz walks)."""
+    """Feed a synthetic CSI stream for local demoing."""
     rng = np.random.default_rng(1337)
     base_amp = np.linspace(14.0, 22.0, 62) + 3.0 * np.sin(np.linspace(0, 3.0 * np.pi, 62))
     idx = 0
@@ -421,7 +419,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--demo", action="store_true", help="stream synthetic through-wall CSI demo data")
+    ap.add_argument("--demo", action="store_true", help="stream synthetic CSI demo data")
     ap.add_argument("--replay-csi", type=Path, help="replay a local C6 CSI CSV file")
     ap.add_argument("--csi-port", help="bound C6 USB-serial port running esp_sideband_c6_csi")
     ap.add_argument("--location", help="USB location for --csi-port")
@@ -434,13 +432,13 @@ def main(argv=None):
     energy_base = json.loads(args.energy_json.read_text()) if args.energy_json else None
     energy_act = json.loads(args.energy_active_json.read_text()) if args.energy_active_json else None
     subg_scan = json.loads(args.subg_json.read_text()) if args.subg_json else None
-    label = "live-c6-csi" if args.csi_port else ("demo-csi" if args.demo else (args.replay_csi.name if args.replay_csi else "static"))
+    label = "c6-csi" if args.csi_port else ("demo" if args.demo else (args.replay_csi.name if args.replay_csi else "rx"))
     state = ConsoleState(energy_base=energy_base, energy_active=energy_act,
                          subg_scan=subg_scan, source_label=label)
     stop = threading.Event()
     if args.csi_port:
         from . import sweep
-        import serial, subprocess
+        import serial
         if not (args.location and args.serial_sha256):
             ap.error("--csi-port requires --location and --serial-sha256")
         sweep.check_binding(args.csi_port, args.location, args.serial_sha256)
@@ -472,7 +470,7 @@ def main(argv=None):
         threading.Thread(target=replay, daemon=True).start()
     server = start_server(state, args.host, args.port)
     addr, bound_port = server.server_address
-    print(f"ESP-Sideband console listening on http://{addr}:{bound_port}/", flush=True)
+    print(f"ESP-Sideband listening on http://{addr}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
