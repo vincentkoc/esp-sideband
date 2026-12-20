@@ -1,10 +1,26 @@
-"""ESP-Sideband command line. Offline operations never select a device."""
+"""ESP-Sideband unified command line. Offline operations never select a device."""
 
 import argparse
+import importlib
 import json
 from pathlib import Path
+import sys
 
 from . import adsb, cap20, device, sdr
+
+MODULE_COMMANDS = {
+    "serve": "esp_sideband.console",
+    "app": "esp_sideband.app",
+    "tui": "esp_sideband.tui",
+    "sweep": "esp_sideband.sweep",
+    "energy": "esp_sideband.energy",
+    "weather": "esp_sideband.weather",
+    "subg": "esp_sideband.subg",
+    "motion": "esp_sideband.motion",
+    "csi-live": "esp_sideband.csi_live",
+    "wifi-csi": "esp_sideband.wifi_csi",
+    "airsea": "esp_sideband.airsea",
+}
 
 
 def write_new(path, payload):
@@ -13,7 +29,21 @@ def write_new(path, payload):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="esp-sideband")
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args and raw_args[0] in MODULE_COMMANDS:
+        mod = importlib.import_module(MODULE_COMMANDS[raw_args[0]])
+        old_argv = sys.argv
+        sys.argv = [f"esp-sideband {raw_args[0]}", *raw_args[1:]]
+        try:
+            mod.main()
+        finally:
+            sys.argv = old_argv
+        return
+
+    parser = argparse.ArgumentParser(
+        prog="esp-sideband",
+        epilog="Live/field commands: " + ", ".join(MODULE_COMMANDS),
+    )
     commands = parser.add_subparsers(dest="action", required=True)
     tone = commands.add_parser("tone", help="write a synthetic two-tone CAP20 burst")
     tone.add_argument("output", type=Path)
@@ -35,7 +65,7 @@ def main(argv=None):
     bound.add_argument("operation", choices=("select", "caps", "lora-rx"))
     bound.add_argument("--binding", required=True, type=Path)
     bound.add_argument("--port", required=True)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_args)
     try:
         if args.action == "tone":
             write_new(args.output, cap20.encode(cap20.demo_tone()))
@@ -53,7 +83,7 @@ def main(argv=None):
             result = {"frames": adsb.decode_iq(reader(args.input))}
         elif args.action == "capabilities":
             result = {"offline": ["cap20-spectrum", "waterfall", "df17-crc", "df17-iq"],
-                      "field_modules": ["motion", "csi_live", "wifi_csi", "weather", "subg", "sweep", "energy", "airsea", "console"],
+                      "field_modules": list(MODULE_COMMANDS.keys()),
                       "board": "xiao-nrf52840-sense", "native": ["usb-control"],
                       "external_profile": "sx1262-lab-rx", "hardware_checked": False}
         elif args.action == "device":
