@@ -12,7 +12,7 @@ import threading
 import time
 import numpy as np
 
-from . import motion
+from . import motion, probe
 
 ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -87,6 +87,7 @@ class ConsoleState:
         }
         self.csi_channel = 11
         self.actions = dict(actions or {})
+        self.probed_devices = []
         self.busy_action = None
         self.marks = []
         self.feed = deque(maxlen=40)
@@ -192,6 +193,8 @@ class ConsoleState:
             return self.add_mark(params.get("label", "mark"))
         if name == "clear-marks":
             return self.clear_marks()
+        if name == "probe":
+            return self.refresh_probe()
         if name == "channel":
             return self.set_csi_channel(int(params.get("channel", 0)))
         if name not in ("scan-subg", "sweep-24g"):
@@ -269,6 +272,14 @@ class ConsoleState:
             self._notify_locked(force=True)
             return entry
 
+    def refresh_probe(self):
+        inv = probe.discover()
+        with self.lock:
+            self.probed_devices = inv["devices"]
+            self._log("PROBE", f"{len(self.probed_devices)} DEV", "USB/SPI", "RX-ONLY")
+            self._notify_locked(force=True)
+        return inv
+
     def clear_marks(self):
         with self.lock:
             self.marks.clear()
@@ -305,12 +316,15 @@ class ConsoleState:
             "subg_scan": self.subg_scan,
             "airsea": self.airsea,
             "lora": self.lora,
-            "hardware": [
-                {"name": "XIAO ESP32-C6", "band": "2.4G / CSI", "status": "READY" if (self.energy_base or self.total_packets) else "IDLE"},
-                {"name": "CARDPUTER CC1101", "band": "300-928M", "status": "LIVE" if "scan-subg" in self.actions else ("READY" if self.subg_scan else "IDLE")},
-                {"name": "XIAO NRF52840", "band": "915M SX1262", "status": self.lora.get("state", "IDLE")},
-                {"name": "EXTERNAL RTL-SDR", "band": "162/1090M", "status": "FEED" if self.airsea.get("frames") else "IDLE"},
-            ],
+            "hardware": (
+                [{"name": d["name"], "band": d["band"], "status": d["status"]} for d in self.probed_devices]
+                if self.probed_devices else [
+                    {"name": "XIAO ESP32-C6", "band": "2.4G / CSI", "status": "READY" if (self.energy_base or self.total_packets) else "IDLE"},
+                    {"name": "CARDPUTER CC1101", "band": "300-928M", "status": "LIVE" if "scan-subg" in self.actions else ("READY" if self.subg_scan else "IDLE")},
+                    {"name": "XIAO NRF52840", "band": "915M SX1262", "status": self.lora.get("state", "IDLE")},
+                    {"name": "EXTERNAL RTL-SDR", "band": "162/1090M", "status": "FEED" if self.airsea.get("frames") else "IDLE"},
+                ]
+            ),
         }
 
     def snapshot(self):

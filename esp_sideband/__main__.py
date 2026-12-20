@@ -10,6 +10,7 @@ from . import adsb, cap20, device, sdr
 
 MODULE_COMMANDS = {
     "serve": "esp_sideband.console",
+    "probe": "esp_sideband.probe",
     "app": "esp_sideband.app",
     "tui": "esp_sideband.tui",
     "sweep": "esp_sideband.sweep",
