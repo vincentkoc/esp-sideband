@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import threading
 from urllib.parse import urlencode
 import webbrowser

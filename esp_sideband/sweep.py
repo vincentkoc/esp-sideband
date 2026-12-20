@@ -13,6 +13,14 @@ from .cap20 import HEADER
 REVISION = '3ab3b65bb62f2d9427ee33c2c3b627427e729294'
 
 
+def require_serial(parser):
+    try:
+        import serial
+    except ImportError:
+        parser.error("live C6 commands require PySerial. Install 'esp-sideband[usb]'")
+    return serial
+
+
 def check_binding(port, location, serial_hash):
     from serial.tools.list_ports import comports
     matches = [p for p in comports() if p.device == port]
@@ -102,7 +110,6 @@ def capture(stream, rounds, settings, gain=None, auto_gain=False):
 
 
 def main():
-    import serial
     from contextlib import closing
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--port', required=True)
@@ -116,6 +123,7 @@ def main():
     args = p.parse_args()
     if not 1 <= args.rounds <= 32:
         p.error('rounds must be 1..32')
+    serial = require_serial(p)
     binding = (args.port, args.location, args.serial_sha256)
     check_binding(*binding)
     busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', args.port,

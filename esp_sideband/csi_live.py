@@ -75,7 +75,6 @@ def stream_csi(serial_stream, seconds, channel=None, auto_lock=True, lock_packet
 
 
 def main():
-    import serial
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--port', required=True)
     ap.add_argument('--location', required=True)
@@ -89,6 +88,11 @@ def main():
     args = ap.parse_args()
     if not 15.0 <= args.seconds <= 3600.0:
         ap.error('seconds must be 15..3600')
+    if args.lock_packets < 5:
+        ap.error('lock-packets must be at least 5')
+    if args.channel is not None and not 1 <= args.channel <= 13:
+        ap.error('channel must be 1..13')
+    serial = sweep.require_serial(ap)
     binding = (args.port, args.location, args.serial_sha256)
     sweep.check_binding(*binding)
     busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', args.port,

@@ -2,12 +2,22 @@ import io
 import threading
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from esp_sideband import __main__ as cli, app, console, tui
 from tests.test_motion import packet
 
 
 class AppAndCliTest(unittest.TestCase):
+    def test_usb_help_is_available_without_optional_pyserial(self):
+        for command in ("sweep", "csi-live"):
+            with self.subTest(command=command), patch.dict("sys.modules", serial=None):
+                buf = io.StringIO()
+                with redirect_stdout(buf), self.assertRaises(SystemExit) as exc:
+                    cli.main([command, "--help"])
+                self.assertEqual(exc.exception.code, 0)
+                self.assertIn("--serial-sha256", buf.getvalue())
+
     def test_browser_command_desktop_and_pocket(self):
         desk = app.build_browser_command("http://127.0.0.1:9000/", pocket=False, browser="/bin/chrome")
         self.assertEqual(desk, ["/bin/chrome", "--app=http://127.0.0.1:9000/", "--window-size=1180,680"])

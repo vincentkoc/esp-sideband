@@ -21,6 +21,13 @@ def sentence(payload, fill=0, header=b'AIVDM,1,1,,A'):
 
 
 class AirSea(unittest.TestCase):
+    def test_unified_cli_propagates_decoder_status(self):
+        for data, status in ((AVR, 0), (b'', 1), (b'invalid\n', 1)):
+            result = subprocess.run([sys.executable, '-B', '-S', '-m', 'esp_sideband', 'airsea', 'adsb'],
+                                    input=data, capture_output=True, check=False)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['accepted'], int(status == 0))
+
     def test_avr(self):
         stream = io.BytesIO(AVR + b'\r\n@0123456789AB' + HEX.upper() + b';')
         self.assertEqual(airsea.summarize(stream, 'adsb'),

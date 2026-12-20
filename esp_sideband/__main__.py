@@ -36,10 +36,9 @@ def main(argv=None):
         old_argv = sys.argv
         sys.argv = [f"esp-sideband {raw_args[0]}", *raw_args[1:]]
         try:
-            mod.main()
+            return mod.main()
         finally:
             sys.argv = old_argv
-        return
 
     parser = argparse.ArgumentParser(
         prog="esp-sideband",
@@ -96,4 +95,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
