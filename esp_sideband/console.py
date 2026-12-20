@@ -79,6 +79,8 @@ class ConsoleState:
         self.energy_base = energy_base
         self.energy_active = energy_active
         self.subg_scan = subg_scan
+        self.subg_history = deque(maxlen=64)
+        self.subg_live = False
         self.airsea = airsea or {"aircraft": 0, "vessels": 0, "frames": 0, "targets": []}
         self.lora = lora or {
             "freq_mhz": 915.0, "sf": 7, "bw_khz": 125, "cr": "4/5",
@@ -115,6 +117,8 @@ class ConsoleState:
         })
 
     def _seed_feed(self):
+        if self.subg_scan and self.subg_scan.get("channels"):
+            self.subg_history.append([r["max"] for r in self.subg_scan["channels"]])
         if self.subg_scan and self.subg_scan.get("top_peaks"):
             pk = self.subg_scan["top_peaks"][0]
             self._log("SUB-G", f"{pk['mhz']:.3f} MHz", f"{pk['max']:.1f} dBm", "PEAK")
@@ -158,6 +162,8 @@ class ConsoleState:
     def update_subg(self, scan):
         with self.lock:
             self.subg_scan = scan
+            if scan and scan.get("channels"):
+                self.subg_history.append([r["max"] for r in scan["channels"]])
             if scan and scan.get("top_peaks"):
                 pk = scan["top_peaks"][0]
                 self._log("SUB-G", f"{pk['mhz']:.3f} MHz", f"{pk['max']:.1f} dBm", "SCAN")
@@ -339,6 +345,8 @@ class ConsoleState:
             "energy_base": self.energy_base,
             "energy_active": self.energy_active,
             "subg_scan": self.subg_scan,
+            "subg_history": list(self.subg_history),
+            "subg_live": self.subg_live,
             "airsea": self.airsea,
             "lora": self.lora,
             "hardware": (
@@ -536,16 +544,19 @@ function draw24g(ctx,w,h,st){
   });
 }
 function drawSubg(ctx,w,h,st){
-  var scan=st.subg_scan,tiny=w<440;
+  var scan=st.subg_scan,tiny=w<440,hist=st.subg_history||[];
   if(!scan||!scan.channels){document.getElementById("freqVal").textContent="433.920";document.getElementById("freqUnit").textContent="MHZ · SUB-G";document.getElementById("rinfo").innerHTML="<b>RX-ONLY</b> · CC1101<br/>NO SCAN";ctx.fillStyle=css("--dim");ctx.font="12px monospace";ctx.fillText("PRESS SCAN OR LOAD --subg-json",12,24);return;}
   var chs=scan.channels,top=(scan.top_peaks&&scan.top_peaks[0])||chs[0];
   var ci=Math.max(0,Math.min(chs.length-1,CUR||chs.findIndex(function(r){return r.mhz===top.mhz;})));
   var sel=chs[ci];
+  var liveTag=st.subg_live?"<span style=color:var(--ok)>LIVE</span>":"SNAP";
   document.getElementById("freqVal").textContent=sel.mhz.toFixed(3);
   document.getElementById("freqUnit").textContent="MHZ · SUB-G";
-  document.getElementById("rinfo").innerHTML="<b>CC1101</b> · PK <span class=hot>"+sel.max.toFixed(1)+" dBm</span> · MED "+sel.median.toFixed(1)+"<br/>FLOOR "+scan.band_median_dbm+" dBm · NEXUS/RUBICSON/EV1527";
-  grid(ctx,w,h,tiny?6:10,4);
-  var pL=tiny?24:42,pR=tiny?6:18,pT=tiny?8:22,pB=tiny?14:28,pw=w-pL-pR,ph=h-pT-pB,lo=-104,hi=-60;
+  document.getElementById("rinfo").innerHTML="<b>CC1101 "+liveTag+"</b> · PK <span class=hot>"+sel.max.toFixed(1)+" dBm</span> · MED "+sel.median.toFixed(1)+"<br/>FLOOR "+scan.band_median_dbm+" dBm · "+hist.length+" SWEEPS";
+  var hasWf=!tiny&&hist.length>1;
+  var split=hasWf?Math.round(h*0.56):h;
+  grid(ctx,w,split,tiny?6:10,4);
+  var pL=tiny?24:42,pR=tiny?6:18,pT=tiny?8:18,pB=tiny?14:22,pw=w-pL-pR,ph=split-pT-pB,lo=-104,hi=-60;
   function xAt(i){return Math.round(pL+(i/Math.max(1,chs.length-1))*pw);}
   function yAt(v){return Math.round(pT+ph-((Math.max(lo,Math.min(hi,v))-lo)/(hi-lo))*ph);}
   var yf=yAt(scan.band_median_dbm)+0.5;
@@ -558,9 +569,23 @@ function drawSubg(ctx,w,h,st){
   var xc=xAt(ci)+0.5;ctx.strokeStyle=css("--hi");ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(xc,pT);ctx.lineTo(xc,pT+ph);ctx.stroke();
   ctx.fillStyle=css("--hi");ctx.fillRect(xAt(ci)-3,yAt(sel.max)-3,7,7);
   ctx.fillStyle=css("--dim");ctx.font=(tiny?"9px":"11px")+" monospace";
-  ctx.fillText(chs[0].mhz.toFixed(1),pL,h-(tiny?3:8));
-  ctx.fillText(chs[chs.length-1].mhz.toFixed(1),pL+pw-(tiny?30:38),h-(tiny?3:8));
+  ctx.fillText(chs[0].mhz.toFixed(1),pL,split-(tiny?3:6));
+  ctx.fillText(chs[chs.length-1].mhz.toFixed(1),pL+pw-(tiny?30:38),split-(tiny?3:6));
   ctx.fillText("-60",2,pT+8);ctx.fillText("-104",2,pT+ph);
+  if(hasWf){
+    ctx.strokeStyle=css("--line");ctx.beginPath();ctx.moveTo(0,split+0.5);ctx.lineTo(w,split+0.5);ctx.stroke();
+    var wfT=split+6,wfH=h-wfT-6,rows=hist.slice(-36),rh=Math.max(3,Math.floor(wfH/Math.max(rows.length,18)));
+    var pal=[css("--bg"),css("--p1"),css("--p2"),css("--p3"),css("--p4"),css("--hi")];
+    var flr=scan.band_median_dbm;
+    for(var r=0;r<rows.length;r++){
+      var vals=rows[rows.length-1-r],cw=pw/Math.max(1,vals.length);
+      for(var k=0;k<vals.length;k++){
+        var d=vals[k]-flr,q=d<3?0:d<6?1:d<10?2:d<15?3:d<20?4:5;if(q===0)continue;
+        ctx.fillStyle=pal[q];ctx.fillRect(Math.round(pL+k*cw),wfT+r*rh,Math.ceil(cw),Math.max(2,rh-1));
+      }
+    }
+    ctx.fillStyle=css("--dim");ctx.font="10px monospace";ctx.fillText("WF",4,wfT+10);
+  }
 }
 function drawCsi(ctx,w,h,st){
   var tiny=w<440,ch=st.csi_channel||11,fmhz=2407+ch*5;
@@ -609,25 +634,43 @@ function drawLora(ctx,w,h,st){
   });
 }
 function drawAirSea(ctx,w,h,st){
-  var a=st.airsea||{aircraft:0,vessels:0,frames:0,targets:[]},tiny=w<440;
+  var a=st.airsea||{aircraft:0,vessels:0,frames:0,targets:[]},tiny=w<560;
   document.getElementById("freqVal").textContent="1090 / 162";
   document.getElementById("freqUnit").textContent="MHZ · AIR·SEA";
-  document.getElementById("rinfo").innerHTML="<b>RTL-SDR FEED</b> · "+(a.aircraft||0)+" AIR · "+(a.vessels||0)+" SEA<br/>"+(a.frames||0)+" VALID DF17/AIVDM FRAMES";
-  var cx=Math.round(tiny?w*0.5:w*0.36),cy=Math.round(h*0.5),rad=Math.max(28,Math.floor(Math.min(w*(tiny?0.42:0.32),h*0.43)));
+  var live=(a.frames||0)>0;
+  document.getElementById("rinfo").innerHTML="<b>"+(live?"RTL-SDR LIVE":"NO RTL-SDR FEED")+"</b> · "+(a.aircraft||0)+" AIR · "+(a.vessels||0)+" SEA<br/>"+(a.frames||0)+" VALID DF17/AIVDM FRAMES";
+  var rad=Math.max(24,Math.floor(Math.min(tiny?w*0.40:w*0.26,h*0.41)));
+  var cx=Math.round(tiny?w*0.5:Math.max(rad+28,w*0.30)),cy=Math.round(h*0.5);
+  // Subtle trailing phosphor sweep wedge
+  for(var t=0;t<6;t++){
+    var a0=SWEEP_ANG-t*0.08,a1=a0-0.09;
+    ctx.fillStyle="rgba(61,255,139,"+(0.11-t*0.017).toFixed(3)+")";
+    ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,rad,a1,a0);ctx.closePath();ctx.fill();
+  }
   [1,0.66,0.33].forEach(function(k){ctx.strokeStyle=css("--line");ctx.lineWidth=1;ctx.beginPath();ctx.arc(cx,cy,Math.round(rad*k),0,Math.PI*2);ctx.stroke();});
   ctx.strokeStyle=css("--line");ctx.beginPath();ctx.moveTo(cx-rad,cy);ctx.lineTo(cx+rad,cy);ctx.moveTo(cx,cy-rad);ctx.lineTo(cx,cy+rad);ctx.stroke();
-  SWEEP_ANG=(SWEEP_ANG+0.12)%(Math.PI*2);
   ctx.strokeStyle=css("--ok");ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(SWEEP_ANG)*rad,cy+Math.sin(SWEEP_ANG)*rad);ctx.stroke();
+  if(!tiny){ctx.fillStyle=css("--dim");ctx.font="10px monospace";ctx.fillText("N",cx-3,cy-rad-5);ctx.fillText("S",cx-3,cy+rad+12);ctx.fillText("E",cx+rad+5,cy+3);ctx.fillText("W",cx-rad-12,cy+3);}
   (a.targets||[]).forEach(function(t){
-    var ang=(t.bearing_deg||0)*Math.PI/180,rr=Math.min(0.95,Math.max(0.1,t.range_norm||0.5))*rad;
+    var ang=((t.bearing_deg||0)-90)*Math.PI/180,rr=Math.min(0.92,Math.max(0.12,t.range_norm||0.5))*rad;
     var px=Math.round(cx+Math.cos(ang)*rr),py=Math.round(cy+Math.sin(ang)*rr);
     ctx.fillStyle=(t.kind==="sea")?css("--ok"):css("--hi");ctx.fillRect(px-3,py-3,6,6);
     if(!tiny){ctx.fillStyle=css("--fg");ctx.font="10px monospace";ctx.fillText(t.label||"",px+6,py+3);}
   });
   if(!tiny){
-    var rx=cx+rad+36;ctx.fillStyle=css("--dim");ctx.font="11px monospace";ctx.fillText("TARGETS (LOCAL / EXTERNAL FEED)",rx,34);
-    if(!(a.targets&&a.targets.length)){ctx.fillText("PIPE dump1090 OR rtl_ais INTO",rx,62);ctx.fillStyle=css("--fg");ctx.fillText("python3 -m esp_sideband.airsea",rx,80);}
-    else{a.targets.slice(0,8).forEach(function(t,i){ctx.fillStyle=(t.kind==="sea")?css("--ok"):css("--hi");ctx.fillText((t.kind==="sea"?"SEA ":"AIR ")+(t.label||"--")+" · "+(t.detail||""),rx,60+i*22);});}
+    var rx=cx+rad+36;
+    if(rx<w-140){
+      ctx.fillStyle=css("--dim");ctx.font="11px monospace";ctx.fillText(live?"LIVE TARGETS":"NO EXTERNAL RTL-SDR CONNECTED",rx,36);
+      if(!(a.targets&&a.targets.length)){
+        ctx.fillStyle=css("--dim");ctx.fillText("CONNECT USB RTL-SDR & PIPE:",rx,64);
+        ctx.fillStyle=css("--fg");ctx.fillText("dump1090 --raw |",rx,84);
+        ctx.fillText("python3 -m esp_sideband airsea adsb --push URL",rx,102);
+        ctx.fillStyle=css("--dim");ctx.fillText("rtl_ais -L |",rx,130);
+        ctx.fillStyle=css("--fg");ctx.fillText("python3 -m esp_sideband airsea ais --push URL",rx,148);
+      }else{
+        a.targets.slice(0,8).forEach(function(t,i){ctx.fillStyle=(t.kind==="sea")?css("--ok"):css("--hi");ctx.fillText((t.kind==="sea"?"SEA ":"AIR ")+(t.label||"--")+" · "+(t.detail||""),rx,62+i*22);});
+      }
+    }
   }
 }
 function draw(st){
@@ -674,7 +717,7 @@ function connectSse(){
 document.getElementById("scope").addEventListener("click",function(e){if(!ST)return;var rect=this.getBoundingClientRect(),fx=(e.clientX-rect.left)/Math.max(1,rect.width);if(BAND==="24g"&&ST.energy_base){CUR=Math.max(0,Math.min(ST.energy_base.channels.length-1,Math.floor(fx*ST.energy_base.channels.length)));draw(ST);}else if(BAND==="subg"&&ST.subg_scan){CUR=Math.max(0,Math.min(ST.subg_scan.channels.length-1,Math.floor(fx*ST.subg_scan.channels.length)));draw(ST);}});
 window.addEventListener("keydown",function(e){if(e.target.tagName==="INPUT")return;var k=e.key.toLowerCase();if(k==="escape"||k==="0"){toggleMenu();return;}if(k==="1")pickBand("24g");else if(k==="2")pickBand("subg");else if(k==="3")pickBand("csi");else if(k==="4")pickBand("lora");else if(k==="5")pickBand("airsea");else if(k==="r")runBandAction();else if(k==="arrowleft"){if(BAND==="24g"||BAND==="subg"){CUR=Math.max(0,CUR-1);if(ST)draw(ST);}else stepBand(-1);}else if(k==="arrowright"){if(BAND==="24g"&&ST&&ST.energy_base){CUR=Math.min(ST.energy_base.channels.length-1,CUR+1);draw(ST);}else if(BAND==="subg"&&ST&&ST.subg_scan){CUR=Math.min(ST.subg_scan.channels.length-1,CUR+1);draw(ST);}else stepBand(1);}else if(k==="m")markNow();else if(k==="t")nextTheme();else if(k==="s")toggleSfx();});
 var params=new URLSearchParams(location.search);if(params.get("band"))setBand(params.get("band"));if(params.get("theme"))setThemeByName(params.get("theme"));if(params.get("menu")==="1")toggleMenu(true);
-window.addEventListener("resize",function(){if(ST)draw(ST);});connectSse();
+window.addEventListener("resize",function(){if(ST)draw(ST);});setInterval(function(){if(ST&&BAND==="airsea"){SWEEP_ANG=(SWEEP_ANG+0.07)%(Math.PI*2);draw(ST);}},50);connectSse();
 </script></body></html>"""
 
 
@@ -817,6 +860,7 @@ def main(argv=None):
     ap.add_argument("--bundle", type=Path, help="load multi-band session bundle JSON")
     ap.add_argument("--subg-local", action="store_true", help="enable live local SPI0.1 CC1101 --scan-band trigger")
     ap.add_argument("--subg-cmd", help="command returning CC1101 scan_band JSON (e.g. remote SSH bridge)")
+    ap.add_argument("--subg-interval", type=float, default=0.0, help="continuously stream 433 MHz CC1101 sweeps every N seconds")
     ap.add_argument("--sweep-cmd", help="command returning 2.4 GHz sweep JSON")
     args = ap.parse_args(argv)
     bnd = session.load_bundle(args.bundle) if args.bundle else {}
@@ -835,6 +879,22 @@ def main(argv=None):
     state = ConsoleState(energy_base=energy_base, energy_active=energy_act,
                          subg_scan=subg_scan, source_label=label, actions=actions)
     stop = threading.Event()
+    if args.subg_interval > 0 and "scan-subg" in actions:
+        state.subg_live = True
+        def subg_loop():
+            fn = actions["scan-subg"]
+            while not stop.is_set():
+                if state.action_lock.acquire(blocking=False):
+                    try:
+                        res = fn()
+                        if isinstance(res, dict):
+                            state.update_subg(res)
+                    except Exception:
+                        pass
+                    finally:
+                        state.action_lock.release()
+                stop.wait(max(0.5, args.subg_interval))
+        threading.Thread(target=subg_loop, daemon=True).start()
     if args.csi_port:
         from . import sweep
         import serial
