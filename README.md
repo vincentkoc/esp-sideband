@@ -78,3 +78,11 @@ The profile uses SPI mode 0 at 1 MHz. It holds the module in reset until an expl
 The Python suite exercises packed IQ, FFT orientation and level, malformed inputs, Mode S CRC and pulse decoding, safe selection, and USB protocol negotiation on an owned pseudo-terminal. Native Rust tests exercise the same parser and receiver logic used in the application, including reset after failed transfers and unexpected interrupts. Both firmware profiles were cross-linked for Cortex-M4F and the macOS selector compiled. Physical USB enumeration, boot and SX1262 reception remain untested. All replay verification used generated signals. Transmission, BLE advertising, live 1090 MHz reception and arbitrary Nordic raw-IQ capture are outside this build.
 
 Host DSP uses NumPy and Matplotlib. Firmware uses nrf52840-hal, nrf-usbd, usb-device, usbd-serial, embedded-hal and Cortex-M support crates. Upstream dependencies are resolved by the package managers under their respective licenses. The application includes its own fixed SX1262 receive sequence, replay codecs and synthetic fixtures.
+
+## Field lab
+
+Separate Python entry points, no automatic device selection or flashing:
+
+- [2.4 GHz burst map and router motion](docs/field.md): `wavedeck.sweep` → `wavedeck.energy` on ESP-SDR; `wavedeck.motion` consumes Espressif CSI CSV instead.
+- [433.92 MHz Nexus thermometer](docs/weather.md): `wavedeck.weather` accepts pulse replay or bounded CC1101 reception on Cardputer Zero.
+- [Aircraft and marine counts](docs/airsea.md): `wavedeck.airsea` checks AVR DF17 or single-fragment AIVDM from an external decoder. A live feed needs separate RF hardware.

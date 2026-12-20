@@ -1,0 +1,105 @@
+"""Receive-only XIAO ESP32-C6 sweep. Requires ESP-SDR already running."""
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+import time
+import zlib
+
+from .energy import CENTERS, summarize
+from .cap20 import HEADER
+
+REVISION = '3ab3b65bb62f2d9427ee33c2c3b627427e729294'
+
+
+def check_binding(port, location, serial_hash):
+    from serial.tools.list_ports import comports
+    matches = [p for p in comports() if p.device == port]
+    if len(matches) != 1:
+        raise ValueError('ambiguous or missing port')
+    p = matches[0]
+    if (sys.platform != 'darwin' or not port.startswith('/dev/cu.usbmodem') or
+            (p.vid, p.pid, p.location) != (0x303A, 0x1001, location) or not p.serial_number or
+            hashlib.sha256(p.serial_number.encode()).hexdigest() != serial_hash):
+        raise ValueError('not the allocated C6')
+
+
+def capture(stream, rounds, settings):
+    def reply(text):
+        stream.write((text + '\n').encode('ascii'))
+        line = stream.readline(1024)
+        if not line.endswith(b'\n') or line.startswith(b'ERR'):
+            raise ValueError('ESP-SDR rejected ' + text.split()[0])
+        return line
+
+    def set_value(text):
+        if reply(text).split()[:1] != [b'OK']:
+            raise ValueError('unexpected settings response')
+
+    nonce = f'SYNC {time.monotonic_ns()}'
+    stream.reset_input_buffer()
+    if reply(nonce).strip() != nonce.encode():
+        raise ValueError('sync failed')
+    try:
+        if (reply('INFO').strip() != b'C6SDR 6 burst 16380' or
+                REVISION.encode() not in reply('VERSION?')):
+            raise ValueError('requires qualified C6 burst firmware')
+        limits = json.loads(reply('LIMITS?').removeprefix(b'LIMITS '))
+        lo, hi, step = limits['gain']
+        gain = lo + (3 * (hi - lo) // (4 * step)) * step
+        if not 0 <= gain <= 127:
+            raise ValueError('bad receiver limits')
+        settings.update(gain_index=gain, rounds=rounds, sample_rate=16000000)
+        for pin in (3, 14):
+            set_value(f'GPIO {pin} 0')
+            time.sleep(.1)
+        set_value('BANDWIDTH 12')
+        set_value(f'GAIN MANUAL {gain}')
+        seen = set()
+        for i in range(rounds):
+            for mhz in CENTERS[::1 if i % 2 == 0 else -1]:
+                set_value(f'FREQ {mhz}')
+                time.sleep(.02)
+                m = HEADER.fullmatch(reply('CAP20 16380 6'))
+                if not m or int(m[1]) != 16380:
+                    raise ValueError('bad capture header')
+                raw = stream.read(40950)
+                if len(raw) != 40950 or zlib.crc32(raw) != int(m[2], 16):
+                    raise ValueError('damaged burst')
+                digest = hashlib.sha256(raw).digest()
+                if digest in seen:
+                    raise ValueError('duplicate burst')
+                seen.add(digest)
+                yield mhz, raw
+    finally:
+        reply('RELEASE')
+
+
+def main():
+    import serial
+    from contextlib import closing
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--port', required=True)
+    p.add_argument('--location', required=True)
+    p.add_argument('--serial-sha256', required=True)
+    p.add_argument('--rounds', type=int, default=12)
+    args = p.parse_args()
+    if not 1 <= args.rounds <= 32:
+        p.error('rounds must be 1..32')
+    binding = (args.port, args.location, args.serial_sha256)
+    check_binding(*binding)
+    busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', args.port,
+                           args.port.replace('/cu.', '/tty.')], capture_output=True, timeout=5)
+    if busy.returncode != 1 or busy.stdout or busy.stderr:
+        p.error('port busy or unavailable')
+    settings = {}
+    with serial.Serial(args.port, 2000000, timeout=3, write_timeout=3, exclusive=True) as stream:
+        check_binding(*binding)
+        with closing(capture(stream, args.rounds, settings)) as bursts:
+            result = summarize(bursts)
+    print(json.dumps({**settings, **result}, allow_nan=False))
+
+
+if __name__ == '__main__':
+    main()
