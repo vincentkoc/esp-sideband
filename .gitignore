@@ -13,3 +13,7 @@ build/
 *.cu8
 *.sigmf-data
 *.sigmf-meta
+
+firmware-c6-csi/build/
+firmware-c6-csi/sdkconfig
+firmware-c6-csi/sdkconfig.old

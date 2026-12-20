@@ -1,11 +1,13 @@
+import tempfile
 import unittest
+from pathlib import Path
 import numpy as np
 from wavedeck import cap20, motion, wifi_csi
 
 
-def packet(index, shift=0, gain=1):
+def packet(index, shift=0, gain=1, mac='02:00:00:00:00:01'):
     iq = [index % 127, 3, 0, 0] + [gain*8, 0, 0, gain*(8+shift)] * 31
-    return f'CSI_DATA,{index},02:00:00:00:00:01,-45,1,-91,0,0,6,{(2**32-20000+index*10000)%2**32},96,1,128,1,"{iq}"\n'
+    return f'CSI_DATA,{index},{mac},-45,1,-91,0,0,6,{(2**32-20000+index*10000)%2**32},96,1,128,1,"{iq}"\n'
 
 
 class MotionTest(unittest.TestCase):
@@ -21,6 +23,29 @@ class MotionTest(unittest.TestCase):
         self.assertEqual(s['events'], 20)
         self.assertEqual(len(s['event_times_ms']), 20)
         self.assertGreater(s['monitored_s'], 20.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / 'motion.png'
+            motion.plot_trace(d, out)
+            self.assertTrue(out.read_bytes().startswith(b'\x89PNG'))
+            with self.assertRaises(FileExistsError):
+                motion.plot_trace(d, out)
+
+    def test_auto_lock_ignores_other_macs(self):
+        filt = motion.LinkFilter(lock_packets=20)
+        d = motion.Detector()
+        last = None
+        for i in range(1500):
+            # Interleave an occasional stray AP packet with the dominant link.
+            if i % 7 == 0:
+                for item in filt.feed(*motion.parse(packet(i, mac='02:00:00:00:00:99'))):
+                    last = d.feed(*item) or last
+            for item in filt.feed(*motion.parse(packet(i, shift=8 if 1300 <= i < 1310 else 0))):
+                last = d.feed(*item) or last
+        self.assertIsNotNone(last)
+        self.assertEqual(last['events'], 1)
+        self.assertGreater(filt.dropped, 100)
+        # Summary never exposes MAC addresses.
+        self.assertNotIn('02:00', str(d.summary()))
 
     def test_dropout_and_source_change(self):
         d = motion.Detector()
@@ -48,7 +73,6 @@ class WifiCsiTest(unittest.TestCase):
         self.assertAlmostEqual(res['cfo_hz'], 12_500.0, delta=600.0)
         self.assertGreater(res['snr_db'], 14.0)
         self.assertGreater(res['cir_peak_ratio'], 10.0)
-        # Compare recovered normalized subcarrier amplitude profile against true channel.
         h_true = np.fft.fft(taps, 64)[wifi_csi.ACTIVE_BINS]
         amp_true = np.abs(h_true) / np.linalg.norm(np.abs(h_true))
         corr = float(np.dot(amp_true, np.array(res['amplitudes'])))

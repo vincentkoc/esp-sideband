@@ -1,12 +1,13 @@
-"""Read Espressif csi_recv_router C6 CSV from stdin; emit no network identifiers."""
+"""Read Espressif csi_recv_router / passive C6 CSV from stdin; emit no network identifiers."""
 import argparse
+from collections import Counter, deque
 import csv
 import json
 import math
+from pathlib import Path
 import re
 import statistics
 import sys
-from collections import deque
 
 
 def parse(line):
@@ -32,6 +33,34 @@ def parse(line):
     return (row[2].lower(), channel, fmt, size), ts, [x / norm for x in amps]
 
 
+class LinkFilter:
+    """Select the highest-rate stable CSI link from a promiscuous stream without exposing MACs."""
+    def __init__(self, lock_packets=40):
+        if lock_packets < 5:
+            raise ValueError('lock_packets must be >= 5')
+        self.lock_packets = lock_packets
+        self.counts = Counter()
+        self.buffer = []
+        self.locked = None
+        self.dropped = 0
+
+    def feed(self, link, ts, vector):
+        if self.locked is not None:
+            if link == self.locked:
+                return [(link, ts, vector)]
+            self.dropped += 1
+            return []
+        self.counts[link] += 1
+        self.buffer.append((link, ts, vector))
+        if len(self.buffer) >= self.lock_packets:
+            self.locked = self.counts.most_common(1)[0][0]
+            kept = [item for item in self.buffer if item[0] == self.locked]
+            self.dropped += len(self.buffer) - len(kept)
+            self.buffer.clear()
+            return kept
+        return []
+
+
 class Detector:
     """Compare normalized subcarrier shapes ~0.2 s apart on one stable link."""
     def __init__(self):
@@ -47,6 +76,7 @@ class Detector:
         self.packets = 0
         self.event_times_ms = []
         self.calibrated_ms = None
+        self.trace = []
 
     def feed(self, link, ts, vector):
         if self.link is None:
@@ -100,23 +130,62 @@ class Detector:
             self.event_times_ms.append(self.clock // 1000)
         elif self.clock >= self.hold_until and score < self.limit * .8:
             self.active = False
-        return dict(ms=self.clock // 1000, score=round(score, 4), threshold=round(self.limit, 4),
-                    motion=self.active, events=self.events)
+        result = dict(ms=self.clock // 1000, score=round(score, 4), threshold=round(self.limit, 4),
+                      motion=self.active, events=self.events)
+        if len(self.trace) < 20000:
+            self.trace.append((result['ms'], result['score'], result['motion']))
+        return result
 
     def summary(self):
         if self.limit is None:
             raise ValueError('not enough continuous CSI for calibration')
         elapsed_ms = max(0, (self.clock // 1000) - (self.calibrated_ms or 0))
         hours = elapsed_ms / 3_600_000
+        scores = [s for _, s, _ in self.trace]
         return dict(
             packets=self.packets,
             calibrated_ms=self.calibrated_ms,
             monitored_s=round(elapsed_ms / 1000, 2),
             threshold=round(self.limit, 4),
+            score_median=round(statistics.median(scores), 4) if scores else None,
+            score_max=round(max(scores), 4) if scores else None,
             events=self.events,
             events_per_hour=round(self.events / hours, 2) if hours > 0 else 0.0,
             event_times_ms=list(self.event_times_ms),
         )
+
+
+def plot_trace(detector, output, title=None):
+    """Render live/replayed CSI motion score and threshold timeline to a new PNG."""
+    out = Path(output)
+    if out.exists():
+        raise FileExistsError(f'output already exists: {out}')
+    if not detector.trace or detector.limit is None:
+        raise ValueError('no calibrated CSI trace to plot')
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    t0 = detector.trace[0][0]
+    ts = [(ms - t0) / 1000.0 for ms, _, _ in detector.trace]
+    sc = [s for _, s, _ in detector.trace]
+    ev_t = [(ms - t0) / 1000.0 for ms in detector.event_times_ms]
+
+    fig, ax = plt.subplots(figsize=(9.5, 4.0), dpi=130)
+    ax.plot(ts, sc, '-', color='#1d4ed8', linewidth=1.3, label='CSI shape distance (median-5)')
+    ax.axhline(detector.limit, color='#dc2626', linestyle='--', linewidth=1.4,
+               label=f'Adaptive threshold ({detector.limit:.4f})')
+    for et in ev_t:
+        ax.axvline(et, color='#f97316', alpha=0.55, linewidth=1.2)
+    ax.set_xlabel('Elapsed time since calibration (s)')
+    ax.set_ylabel('Normalized CSI distance')
+    ax.set_title(title or f'WaveDeck Wi-Fi CSI Motion Monitor ({detector.events} events · {detector.packets} packets)')
+    ax.grid(True, linestyle='--', alpha=0.35)
+    ax.legend(loc='upper right', fontsize=8.5)
+    fig.tight_layout()
+    fig.savefig(out)
+    plt.close(fig)
+    return out
 
 
 def graph(result):
@@ -131,8 +200,15 @@ def main():
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument('--graph', action='store_true', help='terminal bars instead of JSONL')
     mode.add_argument('--summary', action='store_true', help='emit one field-trial JSON summary at EOF')
+    ap.add_argument('--auto-lock', action='store_true',
+                    help='lock onto highest-rate CSI link in promiscuous multi-device streams')
+    ap.add_argument('--lock-packets', type=int, default=40,
+                    help='packets to observe before locking link (default 40)')
+    ap.add_argument('--plot', type=Path, help='write motion score timeline PNG to this new path')
+    ap.add_argument('--title', help='optional chart title')
     args = ap.parse_args()
     detector = Detector()
+    filt = LinkFilter(args.lock_packets) if args.auto_lock else None
     next_ms = 0
     emitted = False
     try:
@@ -140,21 +216,29 @@ def main():
             packet = parse(line)
             if packet is None:
                 continue
-            result = detector.feed(*packet)
-            if result is None:
-                continue
-            emitted = True
-            if args.summary:
-                continue
-            if not args.graph or result['ms'] >= next_ms:
-                print(graph(result) if args.graph else json.dumps(result), flush=True)
-                next_ms = result['ms'] + 100
+            items = filt.feed(*packet) if filt is not None else [packet]
+            for item in items:
+                result = detector.feed(*item)
+                if result is None:
+                    continue
+                emitted = True
+                if args.summary:
+                    continue
+                if not args.graph or result['ms'] >= next_ms:
+                    print(graph(result) if args.graph else json.dumps(result), flush=True)
+                    next_ms = result['ms'] + 100
     except (ValueError, csv.Error, RecursionError):
         ap.error('bad CSI stream or changed link; restart with a stable router and format')
     if not emitted:
         ap.error('not enough continuous CSI for calibration')
+    if args.plot:
+        plot_trace(detector, args.plot, title=args.title)
     if args.summary:
-        print(json.dumps(detector.summary()))
+        out = detector.summary()
+        if filt is not None:
+            out['auto_locked'] = True
+            out['other_link_packets_ignored'] = filt.dropped
+        print(json.dumps(out))
 
 
 if __name__ == '__main__':
