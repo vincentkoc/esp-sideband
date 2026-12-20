@@ -245,7 +245,7 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
   .mgrid{grid-template-columns:1fr;gap:8px}
   .mitem{padding:4px 6px;font-size:10px;margin-bottom:3px}
 }
-@media(max-width:360px){#markBtn,.id{display:none}.pnav{gap:2px}#pBand{min-width:44px;font-size:10px}#menuBtn{padding:3px 6px}}@media(max-height:200px){.app{padding:3px 5px;gap:2px}.tuner{padding:0}.freq{font-size:13px}.freq small{font-size:9px}.feed{display:none}}
+@media(max-width:500px){#markBtn{display:none}.pnav{flex:1;justify-content:center}.pnav{gap:2px}#pBand{min-width:44px;font-size:10px}#menuBtn{padding:3px 6px}}@media(max-height:200px){.app{padding:3px 5px;gap:2px}.tuner{padding:0}.freq{font-size:13px}.freq small{font-size:9px}.feed{display:none}}
 </style></head><body><div class="app">
 <header class="top">
   <div class="id"><span class="dot" id="dot"></span><span class="name">ESP-SIDEBAND</span></div>
