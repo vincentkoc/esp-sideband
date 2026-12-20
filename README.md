@@ -89,3 +89,4 @@ Separate Python entry points, no automatic device selection or flashing:
 
 - [Passive C6 Wi-Fi CSI firmware](firmware-c6-csi/README.md): receive-only ESP-IDF v5.4 XIAO ESP32-C6 CSI streamer paired with `esp_sideband.csi_live` and `esp_sideband.motion --auto-lock`.
 - [Sub-GHz spectrum & OOK analyzer](esp_sideband/subg.py): CC1101 carrier classifier, band plots, and EV1527/Prologue/Nexus/Rubicson pulse decoding.
+- [Live RF Console](esp_sideband/console.py): browser Through-Wall Wi-Fi CSI Radar (52-subcarrier heatmap + cadence FFT + ground-truth walk marks), 2.4 GHz map, and 433 MHz band view (`python3 -m esp_sideband.console --demo`).
