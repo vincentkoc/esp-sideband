@@ -74,7 +74,7 @@ def main(argv=None):
     port = srv.server_address[1]
     qs = urlencode({"band": args.band, "theme": args.theme})
     url = f"http://127.0.0.1:{port}/?{qs}"
-    print(f"ESP-Sideband app: {url}", flush=True)
+    print(f"ESP-Sideband app: {url} (Ctrl-C to stop)", flush=True)
     srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
     srv_thread.start()
     proc = None
@@ -83,18 +83,15 @@ def main(argv=None):
             cmd = build_browser_command(url, pocket=args.pocket)
             if cmd:
                 proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                proc.wait()
+                # A running browser can accept the window and let the launcher exit at once.
+                threading.Thread(target=proc.wait, daemon=True).start()
             else:
                 webbrowser.open(url)
-                srv_thread.join()
-        else:
-            srv_thread.join()
+        srv_thread.join()
     except KeyboardInterrupt:
         pass
     finally:
         stop.set()
-        if proc and proc.poll() is None:
-            proc.terminate()
         srv.shutdown()
         srv.server_close()
 

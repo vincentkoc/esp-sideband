@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from urllib.request import Request, urlopen
 from collections import Counter
 from functools import reduce
@@ -56,10 +57,18 @@ def ais_type(line):
 PARSERS = {'adsb': avr_type, 'ais': ais_type}
 
 
-def summarize(stream, mode, limit=None):
+def summarize(stream, mode, limit=None, push=None):
     parse = PARSERS[mode]
     types = Counter()
+    pending = Counter()
+    next_push = 0.0
     records = 0
+
+    def flush():
+        if pending:
+            push({'mode': mode, 'accepted': sum(pending.values()), 'types': dict(pending)})
+            pending.clear()
+
     # NMEA permits 82 bytes including CRLF. Drain oversized lines in bounded
     # chunks so even a valid-looking suffix cannot start a fresh record.
     while limit is None or records < limit:
@@ -80,6 +89,13 @@ def summarize(stream, mode, limit=None):
         except ValueError:
             continue
         types[str(kind)] += 1
+        if push is not None:
+            # Decoder pipes may never reach EOF. Send deltas so the console counts each frame once.
+            pending[str(kind)] += 1
+            if time.monotonic() >= next_push:
+                flush()
+                next_push = time.monotonic() + 1
+    flush()
     accepted = sum(types.values())
     return {'mode': mode, 'accepted': accepted, 'rejected': records - accepted,
             'types': dict(types)}
@@ -93,11 +109,17 @@ def main():
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error('--limit must be positive')
-    summary = summarize(sys.stdin.buffer, args.mode, args.limit)
-    if args.push and summary['accepted']:
-        req = Request(args.push.rstrip('/') + '/api/ingest/airsea', data=json.dumps(summary).encode('utf-8'), headers={'Content-Type': 'application/json'}, method='POST')
+
+    def push(batch):
+        req = Request(args.push.rstrip('/') + '/api/ingest/airsea', data=json.dumps(batch).encode(),
+                      headers={'Content-Type': 'application/json'}, method='POST')
         with urlopen(req, timeout=5):
             pass
+
+    try:
+        summary = summarize(sys.stdin.buffer, args.mode, args.limit, push if args.push else None)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     print(json.dumps(summary, sort_keys=True))
     return 0 if summary['accepted'] else 1
 

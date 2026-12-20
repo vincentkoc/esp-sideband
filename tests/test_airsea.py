@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from esp_sideband import adsb, airsea
 
@@ -21,6 +22,21 @@ def sentence(payload, fill=0, header=b'AIVDM,1,1,,A'):
 
 
 class AirSea(unittest.TestCase):
+    def test_stream_pushes_before_eof_and_flushes_only_remaining_counts(self):
+        stream = io.BytesIO((AVR + b'\n') * 4)
+        sent = []
+
+        def send(batch):
+            sent.append((stream.tell(), batch))
+
+        with patch.object(airsea.time, 'monotonic', return_value=10):
+            result = airsea.summarize(stream, 'adsb', push=send)
+        self.assertEqual(sent[0][0], len(AVR) + 1)
+        self.assertEqual([batch for _, batch in sent], [
+            {'mode': 'adsb', 'accepted': n, 'types': {'1': n}} for n in (1, 3)
+        ])
+        self.assertEqual(result['accepted'], 4)
+
     def test_unified_cli_propagates_decoder_status(self):
         for data, status in ((AVR, 0), (b'', 1), (b'invalid\n', 1)):
             result = subprocess.run([sys.executable, '-B', '-S', '-m', 'esp_sideband', 'airsea', 'adsb'],

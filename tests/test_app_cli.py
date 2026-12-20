@@ -9,6 +9,17 @@ from tests.test_motion import packet
 
 
 class AppAndCliTest(unittest.TestCase):
+    def test_app_stays_alive_when_browser_hands_off_window(self):
+        with patch.object(console, "start_server") as start, patch.object(app, "build_browser_command", return_value=["browser"]), \
+                patch.object(app.subprocess, "Popen") as launch, patch.object(threading, "Thread") as thread, \
+                patch("builtins.print"):
+            start.return_value.server_address = ("127.0.0.1", 8765)
+            app.main([])
+        launch.assert_called_once()
+        thread.return_value.join.assert_called_once()
+        launch.return_value.terminate.assert_not_called()
+        start.return_value.server_close.assert_called_once()
+
     def test_usb_help_is_available_without_optional_pyserial(self):
         for command in ("sweep", "csi-live"):
             with self.subTest(command=command), patch.dict("sys.modules", serial=None):
