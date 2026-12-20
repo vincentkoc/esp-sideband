@@ -1,7 +1,6 @@
 import json
 import math
 import threading
-import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen

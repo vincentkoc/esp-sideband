@@ -12,7 +12,7 @@ import threading
 import time
 import numpy as np
 
-from . import motion, probe, session
+from . import airsea, motion, probe, session
 
 ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -72,7 +72,8 @@ def cadence_spectrum(scores, sample_hz):
 class ConsoleState:
     """Thread-safe radio state with SSE push and one unified event feed (no MACs or raw payloads)."""
     def __init__(self, energy_base=None, energy_active=None, subg_scan=None,
-                 airsea=None, lora=None, source_label="rx", actions=None):
+                 airsea=None, lora=None, source_label="rx", actions=None, marks=None):
+        session.build_bundle(energy_base, energy_active, subg_scan, airsea, marks)
         self.lock = threading.Lock()
         self.action_lock = threading.Lock()
         self.source_label = source_label
@@ -91,7 +92,7 @@ class ConsoleState:
         self.actions = dict(actions or {})
         self.probed_devices = []
         self.busy_action = None
-        self.marks = []
+        self.marks = list(marks or [])
         self.feed = deque(maxlen=40)
         self.detector = motion.Detector()
         self.link_filter = motion.LinkFilter(lock_packets=25)
@@ -160,6 +161,7 @@ class ConsoleState:
                     pass
 
     def update_subg(self, scan):
+        session.validate_scan(scan, subg=True)
         with self.lock:
             self.subg_scan = scan
             if scan and scan.get("channels"):
@@ -170,6 +172,7 @@ class ConsoleState:
             self._notify_locked(force=True)
 
     def update_energy(self, report, active=False):
+        session.validate_scan(report)
         with self.lock:
             if active:
                 self.energy_active = report
@@ -181,7 +184,7 @@ class ConsoleState:
             self._notify_locked(force=True)
 
     def set_csi_channel(self, channel):
-        if not (isinstance(channel, int) and 1 <= channel <= 13):
+        if not (type(channel) is int and 1 <= channel <= 13):
             raise ValueError("channel must be 1..13")
         fn = self.actions.get("channel")
         if fn is not None:
@@ -202,7 +205,7 @@ class ConsoleState:
         if name == "probe":
             return self.refresh_probe()
         if name == "channel":
-            return self.set_csi_channel(int(params.get("channel", 0)))
+            return self.set_csi_channel(params.get("channel"))
         if name not in ("scan-subg", "sweep-24g"):
             raise ValueError(f"unknown action: {name}")
         fn = self.actions.get(name)
@@ -216,13 +219,13 @@ class ConsoleState:
         def worker():
             try:
                 res = fn()
-                if name == "scan-subg" and isinstance(res, dict):
+                if name == "scan-subg":
                     self.update_subg(res)
-                elif name == "sweep-24g" and isinstance(res, dict):
+                else:
                     self.update_energy(res, active=bool(params.get("active")))
-            except Exception as exc:
+            except (OSError, ValueError, RuntimeError, ImportError, subprocess.SubprocessError) as exc:
                 with self.lock:
-                    self._log("ERR", name.upper(), str(exc)[:36], "FAIL")
+                    self._log("ERR", name.upper(), type(exc).__name__, "FAIL")
                     self._notify_locked(force=True)
             finally:
                 with self.lock:
@@ -270,9 +273,10 @@ class ConsoleState:
             return latest
 
     def add_mark(self, label="mark"):
+        session.validate_label(label)
         with self.lock:
             ms = self.scores[-1]["ms"] if self.scores else int((time.monotonic() - self.t0) * 1000)
-            entry = {"ms": ms, "label": str(label)[:32], "wall_s": round(time.monotonic() - self.t0, 1)}
+            entry = {"ms": ms, "label": label, "wall_s": round(time.monotonic() - self.t0, 1)}
             self.marks.append(entry)
             self._log("MARK", f"{entry['wall_s']:.1f}s", entry["label"].upper(), f"#{len(self.marks):02d}")
             self._notify_locked(force=True)
@@ -288,9 +292,14 @@ class ConsoleState:
 
     def ingest_airsea(self, summary):
         mode = summary.get("mode")
-        accepted = int(summary.get("accepted", 0))
-        types = summary.get("types") or {}
-        if mode not in ("adsb", "ais") or accepted < 0:
+        accepted = summary.get("accepted")
+        types = summary.get("types")
+        allowed = range(32) if mode == "adsb" else (*airsea.AIS_BITS, 24)
+        # Validate the complete batch before touching any counters or derived labels.
+        if (mode not in ("adsb", "ais") or type(accepted) is not int or accepted < 0
+                or not isinstance(types, dict) or types.keys() - {str(n) for n in allowed}
+                or any(type(n) is not int or n <= 0 for n in types.values())
+                or sum(types.values()) != accepted):
             raise ValueError("invalid airsea summary")
         with self.lock:
             if mode == "adsb":
@@ -306,10 +315,10 @@ class ConsoleState:
                 rng = 0.25 + ((hash((label, kind)) % 65) / 100.0)
                 targets = [t for t in targets if t.get("label") != label]
                 targets.append({"kind": kind, "label": label, "bearing_deg": ang, "range_norm": round(rng, 2), "detail": f"{int(cnt)} frames"})
-            self.airsea["targets"] = targets[:16]
+            self.airsea["targets"] = targets[-16:]
             self._log("AIR" if mode == "adsb" else "SEA", "1090.000 MHz" if mode == "adsb" else "162.000 MHz", f"+{accepted} FRM", mode.upper())
             self._notify_locked(force=True)
-        return {"ok": True, "frames": self.airsea["frames"]}
+            return {"ok": True, "frames": self.airsea["frames"]}
 
     def clear_marks(self):
         with self.lock:
@@ -347,7 +356,7 @@ class ConsoleState:
             "subg_scan": self.subg_scan,
             "subg_history": list(self.subg_history),
             "subg_live": self.subg_live,
-            "airsea": self.airsea,
+            "airsea": self.airsea.copy(),
             "lora": self.lora,
             "hardware": (
                 [{"name": d["name"], "band": d["band"], "status": d["status"]} for d in self.probed_devices]
@@ -363,6 +372,11 @@ class ConsoleState:
     def snapshot(self):
         with self.lock:
             return self._snapshot_locked()
+
+    def bundle(self):
+        with self.lock:
+            return session.build_bundle(self.energy_base, self.energy_active, self.subg_scan,
+                                        self.airsea.copy(), self.marks)
 
 
 HTML_PAGE = """<!doctype html>
@@ -490,7 +504,7 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
       <button class="mitem" onclick="toggleGrid()"><span>SCOPE GRID</span><span class="sub" id="mGrid">ON</span></button>
       <button class="mitem" onclick="toggleSfx()"><span>8-BIT AUDIO SFX</span><span class="sub" id="mSfx">OFF</span></button>
       <button class="mitem" onclick="markNow()"><span>+ MARK EVENT</span><span class="sub" id="mMarks">00</span></button>
-      <button class="mitem" onclick="exportSnap()"><span>EXPORT JSON SNAPSHOT</span><span class="sub">NO MACS</span></button>
+      <button class="mitem" onclick="exportSnap()"><span>EXPORT SESSION</span><span class="sub">JSON</span></button>
       <h3 style="margin-top:10px">FRONT-ENDS (RX-ONLY)</h3>
       <div id="hwList"></div>
     </div>
@@ -638,7 +652,7 @@ function drawAirSea(ctx,w,h,st){
   document.getElementById("freqVal").textContent="1090 / 162";
   document.getElementById("freqUnit").textContent="MHZ · AIR·SEA";
   var live=(a.frames||0)>0;
-  document.getElementById("rinfo").innerHTML="<b>"+(live?"RTL-SDR LIVE":"NO RTL-SDR FEED")+"</b> · "+(a.aircraft||0)+" AIR · "+(a.vessels||0)+" SEA<br/>"+(a.frames||0)+" VALID DF17/AIVDM FRAMES";
+  document.getElementById("rinfo").innerHTML="<b>"+(live?"FRAME COUNTS":"NO FRAMES")+"</b> · "+(a.aircraft||0)+" AIR · "+(a.vessels||0)+" SEA<br/>"+(a.frames||0)+" VALID DF17/AIVDM FRAMES";
   var rad=Math.max(24,Math.floor(Math.min(tiny?w*0.40:w*0.26,h*0.41)));
   var cx=Math.round(tiny?w*0.5:Math.max(rad+28,w*0.30)),cy=Math.round(h*0.5);
   // Subtle trailing phosphor sweep wedge
@@ -660,7 +674,7 @@ function drawAirSea(ctx,w,h,st){
   if(!tiny){
     var rx=cx+rad+36;
     if(rx<w-140){
-      ctx.fillStyle=css("--dim");ctx.font="11px monospace";ctx.fillText(live?"LIVE TARGETS":"NO EXTERNAL RTL-SDR CONNECTED",rx,36);
+      ctx.fillStyle=css("--dim");ctx.font="11px monospace";ctx.fillText(live?"MESSAGE TYPES":"NO MESSAGE COUNTS",rx,36);
       if(!(a.targets&&a.targets.length)){
         ctx.fillStyle=css("--dim");ctx.fillText("CONNECT USB RTL-SDR & PIPE:",rx,64);
         ctx.fillStyle=css("--fg");ctx.fillText("dump1090 --raw |",rx,84);
@@ -699,13 +713,21 @@ function draw(st){
   else if(BAND==="lora")drawLora(ctx,cw,ch,st);
   else drawAirSea(ctx,cw,ch,st);
   var fr=document.getElementById("feedRows"),items=(st.feed||[]).slice(0,4);
-  fr.innerHTML=items.length?items.map(function(x){return "<div class=row><span class=ts>"+x.t+"</span><span class=b>"+x.band+"</span><span>"+x.freq+"</span><span>"+x.metric+"</span><span class=tag>"+x.tag+"</span></div>";}).join(""):"<div class=row><span class=ts>--:--:--</span><span class=b>IDLE</span><span>--</span><span>NO EVENTS</span><span class=tag>RX</span></div>";
+  fr.replaceChildren();
+  if(!items.length)items=[{t:"--:--:--",band:"IDLE",freq:"--",metric:"NO EVENTS",tag:"RX"}];
+  items.forEach(function(x){
+    var row=document.createElement("div");row.className="row";
+    [["ts",x.t],["b",x.band],["",x.freq],["",x.metric],["tag",x.tag]].forEach(function(cell){
+      var span=document.createElement("span");span.className=cell[0];span.textContent=cell[1];row.appendChild(span);
+    });
+    fr.appendChild(row);
+  });
 }
 async function fetchState(){try{var r=await fetch("/api/state");draw(await r.json());}catch(e){}}
 async function trigger(action,params){bleep(820,30);await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(Object.assign({action:action},params||{}))});}
 function runBandAction(){if(BAND==="subg")trigger("scan-subg");else if(BAND==="24g")trigger("sweep-24g");}
 async function markNow(){await trigger("mark",{label:BAND+"-mark"});}
-function exportSnap(){if(!ST)return;var blob=new Blob([JSON.stringify(ST,null,2)],{type:"application/json"});var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="esp-sideband-snapshot.json";a.click();}
+function exportSnap(){var a=document.createElement("a");a.href="/api/bundle";a.download="esp-sideband.bundle.json";a.click();}
 function connectSse(){
   fetchState();
   if(window.EventSource){
@@ -758,6 +780,7 @@ def make_handler(state):
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
             finally:
+                self.close_connection = True
                 state.unsubscribe(q)
 
         def do_GET(self):
@@ -770,43 +793,47 @@ def make_handler(state):
                 self._send(200, "image/svg+xml", ICON_SVG)
             elif path == "/api/state":
                 self._send(200, "application/json", json.dumps(state.snapshot(), allow_nan=False))
+            elif path == "/api/bundle":
+                self._send(200, "application/json", json.dumps(state.bundle(), allow_nan=False))
             elif path == "/events":
                 self._handle_sse()
             else:
                 self._send(404, "application/json", '{"error":"not found"}')
 
         def _read_json(self):
-            length = min(int(self.headers.get("Content-Length", "0") or 0), 4096)
-            raw = self.rfile.read(length) if length else b"{}"
-            return json.loads(raw.decode("utf-8")) if raw else {}
+            length = self.headers.get("Content-Length", "0")
+            if not length.isdecimal() or int(length) > 4096:
+                raise ValueError("expected a JSON body of at most 4096 bytes")
+            raw = self.rfile.read(int(length))
+            try:
+                body = json.loads(raw or b"{}")
+            except (ValueError, RecursionError) as exc:
+                raise ValueError("invalid JSON") from exc
+            if not isinstance(body, dict):
+                raise ValueError("expected a JSON object")
+            return body
 
         def do_POST(self):
             try:
                 body = self._read_json()
-            except ValueError:
-                self._send(400, "application/json", '{"error":"invalid json"}')
-                return
-            if self.path == "/api/mark":
-                entry = state.add_mark(body.get("label", "mark"))
-                self._send(200, "application/json", json.dumps(entry))
-            elif self.path == "/api/ingest/airsea":
-                try:
-                    self._send(200, "application/json", json.dumps(state.ingest_airsea(body)))
-                except ValueError as exc:
-                    self._send(400, "application/json", json.dumps({"error": str(exc)}))
-            elif self.path == "/api/marks/clear":
-                self._send(200, "application/json", json.dumps(state.clear_marks()))
-            elif self.path == "/api/action":
-                act = str(body.get("action", ""))
-                try:
-                    res = state.trigger_action(act, body)
-                    self._send(200, "application/json", json.dumps(res))
-                except BlockingIOError as exc:
-                    self._send(409, "application/json", json.dumps({"error": str(exc)}))
-                except (ValueError, RuntimeError) as exc:
-                    self._send(400, "application/json", json.dumps({"error": str(exc)}))
+                if self.path == "/api/mark":
+                    result = state.add_mark(body.get("label", "mark"))
+                elif self.path == "/api/ingest/airsea":
+                    result = state.ingest_airsea(body)
+                elif self.path == "/api/marks/clear":
+                    result = state.clear_marks()
+                elif self.path == "/api/action":
+                    result = state.trigger_action(body.get("action"), body)
+                else:
+                    self._send(404, "application/json", '{"error":"not found"}')
+                    return
+            except BlockingIOError as exc:
+                self._send(409, "application/json", json.dumps({"error": str(exc)}))
+            except (ValueError, RuntimeError) as exc:
+                self.close_connection = True
+                self._send(400, "application/json", json.dumps({"error": str(exc)}))
             else:
-                self._send(404, "application/json", '{"error":"not found"}')
+                self._send(200, "application/json", json.dumps(result))
     return Handler
 
 
@@ -882,8 +909,9 @@ def main(argv=None):
     if args.sweep_cmd:
         actions["sweep-24g"] = lambda: _cmd_json_probe(args.sweep_cmd, timeout=90)
     label = "c6-csi" if (args.csi_port or args.csi_cmd) else ("demo" if args.demo else (args.replay_csi.name if args.replay_csi else "rx"))
-    state = ConsoleState(energy_base=energy_base, energy_active=energy_act,
-                         subg_scan=subg_scan, source_label=label, actions=actions)
+    state = ConsoleState(energy_base=energy_base, energy_active=energy_act, subg_scan=subg_scan,
+                         airsea=bnd.get("airsea"), marks=bnd.get("marks"),
+                         source_label=label, actions=actions)
     stop = threading.Event()
     if args.subg_interval > 0 and "scan-subg" in actions:
         state.subg_live = True
