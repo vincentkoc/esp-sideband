@@ -834,8 +834,13 @@ def generate_demo_stream(state, stop_event, step_s=0.05):
             stop_event.wait(step_s)
 
 
+class _Server(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def start_server(state, host="127.0.0.1", port=8765):
-    return ThreadingHTTPServer((host, port), make_handler(state))
+    return _Server((host, port), make_handler(state))
 
 
 def _cmd_json_probe(cmd_str, timeout=25):
