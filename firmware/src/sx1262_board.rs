@@ -2,12 +2,12 @@
 use cortex_m::delay::Delay;
 use embedded_hal::digital::{InputPin, OutputPin};
 use embedded_hal::spi::SpiBus;
+use esp_sideband::lora::{Fault, Link};
 use nrf52840_hal::{
     gpio::{p0, p1, Input, Level, Output, PullDown, PullUp, PushPull},
     pac,
     spim::{Frequency, Pins, Spim, MODE_0},
 };
-use esp_sideband::lora::{Fault, Link};
 
 pub struct Radio {
     spi: Spim<pac::SPIM2>,

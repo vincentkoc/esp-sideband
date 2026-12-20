@@ -2,6 +2,7 @@
 #![no_main]
 
 use cortex_m_rt::entry;
+use esp_sideband::{Command, Line};
 use nrf52840_hal::{
     pac,
     usbd::{UsbPeripheral, Usbd},
@@ -11,7 +12,6 @@ use panic_halt as _;
 use usb_device::class_prelude::UsbBusAllocator;
 use usb_device::prelude::*;
 use usbd_serial::SerialPort;
-use esp_sideband::{Command, Line};
 
 #[cfg(feature = "sx1262")]
 mod sx1262_board;
