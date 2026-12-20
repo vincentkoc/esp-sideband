@@ -51,14 +51,14 @@ def decode_iq(samples):
     frames = []
     while offset + FRAME_SAMPLES <= len(power):
         # At 2 MS/s, one sample corresponds to one half-bit pulse slot.
-        preamble = power[offset:offset + 16]
+        preamble = power[offset : offset + 16]
         high = min(preamble[n] for n in PREAMBLE)
         low = max(preamble[n] for n in range(16) if n not in PREAMBLE)
         if high > 3 * low:
             threshold = (low + high) / 2
             bits = 0
             for i in range(offset + 16, offset + FRAME_SAMPLES, 2):
-                first, second = power[i:i + 2]
+                first, second = power[i : i + 2]
                 if (first > threshold) == (second > threshold):
                     break
                 bits = (bits << 1) | (first > second)

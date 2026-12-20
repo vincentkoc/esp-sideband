@@ -41,13 +41,16 @@ class CsiLiveTest(unittest.TestCase):
             lines.append(packet(i, shift=8 if 1280 <= i < 1290 else 0).encode())
         ser = FakeSerial(lines)
         t = [0.0]
+
         def fake_mono():
             t[0] += 0.01
             return t[0]
+
         bars = []
         with patch.object(csi_live.time, 'monotonic', side_effect=fake_mono):
-            det, rep = csi_live.stream_csi(ser, seconds=30.0, channel=6, lock_packets=20,
-                                           graph=True, on_line=bars.append)
+            det, rep = csi_live.stream_csi(
+                ser, seconds=30.0, channel=6, lock_packets=20, graph=True, on_line=bars.append
+            )
         self.assertEqual(ser.writes, [b'PING\n', b'CH 6\n'])
         self.assertEqual(rep['pong'], 'SB/CSI PONG ch=11')
         self.assertEqual(rep['bad_lines'], 0)
@@ -59,9 +62,11 @@ class CsiLiveTest(unittest.TestCase):
     def test_rejects_wrong_firmware(self):
         ser = FakeSerial([b'C6SDR 6 burst 16380\n'])
         t = [0.0]
+
         def fake_mono():
             t[0] += 2.0
             return t[0]
+
         with patch.object(csi_live.time, 'monotonic', side_effect=fake_mono):
             with self.assertRaisesRegex(ValueError, 'SB/CSI PONG'):
                 csi_live.stream_csi(ser, seconds=5.0)

@@ -1,9 +1,10 @@
 """Bound USB-serial runner for ESP-Sideband C6 passive Wi-Fi CSI motion monitoring."""
+
 import argparse
 import json
-from pathlib import Path
 import re
 import time
+from pathlib import Path
 
 from . import motion, sweep
 
@@ -34,8 +35,9 @@ def handshake(stream, channel=None):
     return pong, channel if channel is not None else int(pong.split('=')[1])
 
 
-def stream_csi(serial_stream, seconds, channel=None, auto_lock=True, lock_packets=40,
-               graph=False, on_line=None):
+def stream_csi(
+    serial_stream, seconds, channel=None, auto_lock=True, lock_packets=40, graph=False, on_line=None
+):
     """Verify SB/CSI firmware, optionally set channel, and feed esp_sideband.motion."""
     pong, current_channel = handshake(serial_stream, channel)
     filt = motion.LinkFilter(lock_packets) if auto_lock else None
@@ -103,8 +105,12 @@ def main():
         ap.error('channel must be 1..13')
     with sweep.bound_serial(ap, args.port, args.location, args.serial_sha256) as stream:
         det, report = stream_csi(
-            stream, args.seconds, channel=args.channel, auto_lock=True,
-            lock_packets=args.lock_packets, graph=args.graph,
+            stream,
+            args.seconds,
+            channel=args.channel,
+            auto_lock=True,
+            lock_packets=args.lock_packets,
+            graph=args.graph,
             on_line=(lambda s: print(s, flush=True)) if args.graph else None,
         )
     if args.plot and det.limit is not None:

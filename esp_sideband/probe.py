@@ -1,9 +1,10 @@
 """Read-only hardware discovery for ESP-Sideband front-ends (never opens serial or SPI ports)."""
+
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 KNOWN_USB = {
     (0x303A, 0x1001): ("xiao-esp32c6", "XIAO ESP32-C6", "2.4G / CSI"),
@@ -41,6 +42,7 @@ def discover(ports=None, spidev_path="/dev/spidev0.1"):
     if ports is None:
         try:
             from serial.tools.list_ports import comports
+
             ports = list(comports())
         except ImportError:
             ports = []
@@ -50,14 +52,16 @@ def discover(ports=None, spidev_path="/dev/spidev0.1"):
             found.append(item)
     spi = Path(spidev_path)
     if spi.exists():
-        found.append({
-            "id": "cc1101-spi",
-            "name": "CARDPUTER CC1101",
-            "band": "300-928M",
-            "transport": "spi",
-            "port": str(spi),
-            "status": "READY",
-        })
+        found.append(
+            {
+                "id": "cc1101-spi",
+                "name": "CARDPUTER CC1101",
+                "band": "300-928M",
+                "transport": "spi",
+                "port": str(spi),
+                "status": "READY",
+            }
+        )
     tools = {t: bool(shutil.which(t)) for t in ("dump1090", "rtl_ais", "rtl_433", "esptool")}
     return {"rx_only": True, "devices": found, "external_tools": tools}
 

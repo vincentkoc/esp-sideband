@@ -1,18 +1,22 @@
 """Passive 802.11g/n 20 MHz LTF CSI extraction from ESP-SDR 40 MS/s CAP20 bursts."""
+
 import argparse
 import json
 from pathlib import Path
+
 import numpy as np
 
 from . import cap20
 
 # IEEE 802.11a/g/n Long Training Sequence L[-26..+26] (52 active BPSK subcarriers, DC=0).
+# fmt: off
 _LTF_53 = np.array([
     1, 1, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1, 1, 1, 1, -1, -1, 1, 1, -1, 1, -1, 1, 1, 1, 1,
     0,
     1, -1, -1, 1, 1, -1, 1, -1, 1, -1, -1, -1, -1, -1, 1, 1, -1, -1, 1, -1, 1, -1, 1, 1, 1, 1,
 ], dtype=np.float64)
 
+# fmt: on
 LTF_FFT = np.zeros(64, dtype=np.complex128)
 LTF_FFT[1:27] = _LTF_53[27:53]
 LTF_FFT[38:64] = _LTF_53[0:26]
@@ -32,8 +36,7 @@ def decimate_40_to_20(samples):
     return y[::2]
 
 
-def synthesize_ltf_burst(channel_taps, cfo_hz=0.0, snr_db=20.0, offset_20m=300,
-                         length_40m=16380, seed=0):
+def synthesize_ltf_burst(channel_taps, cfo_hz=0.0, snr_db=20.0, offset_20m=300, length_40m=16380, seed=0):
     """Generate a synthetic 40 MS/s 802.11g/n preamble burst (STF + LTF + payload) for testing."""
     rng = np.random.default_rng(seed)
     n20 = length_40m // 2
@@ -50,7 +53,7 @@ def synthesize_ltf_burst(channel_taps, cfo_hz=0.0, snr_db=20.0, offset_20m=300,
     pkt_ch = np.convolve(pkt, np.asarray(channel_taps, dtype=np.complex128), mode='full')
     sig20 = np.zeros(n20, dtype=np.complex128)
     end = min(n20, offset_20m + len(pkt_ch))
-    sig20[offset_20m:end] = pkt_ch[:end - offset_20m]
+    sig20[offset_20m:end] = pkt_ch[: end - offset_20m]
     # Upsample 2x to 40 MS/s via FFT zero-padding.
     spec = np.fft.fft(sig20)
     spec40 = np.zeros(n20 * 2, dtype=np.complex128)
@@ -61,14 +64,17 @@ def synthesize_ltf_burst(channel_taps, cfo_hz=0.0, snr_db=20.0, offset_20m=300,
     t = np.arange(len(sig40)) / 40_000_000.0
     sig40 = sig40 * np.exp(1j * 2 * np.pi * cfo_hz * t)
     # Scale peak into 10-bit CAP20 headroom (~280) and add AWGN.
-    pkt_power = np.mean(np.abs(sig40[offset_20m * 2:min(len(sig40), (offset_20m + len(pkt)) * 2)]) ** 2)
+    pkt_power = np.mean(np.abs(sig40[offset_20m * 2 : min(len(sig40), (offset_20m + len(pkt)) * 2)]) ** 2)
     scale = 180.0 / max(np.sqrt(pkt_power), 1e-9)
     sig40 *= scale
-    noise_power = (180.0 ** 2) / (10 ** (snr_db / 10.0))
-    noise = (rng.normal(0, np.sqrt(noise_power / 2), len(sig40))
-             + 1j * rng.normal(0, np.sqrt(noise_power / 2), len(sig40)))
-    return cap20.encode(np.clip(np.round((sig40 + noise).real), -511, 511)
-                        + 1j * np.clip(np.round((sig40 + noise).imag), -511, 511))
+    noise_power = (180.0**2) / (10 ** (snr_db / 10.0))
+    noise = rng.normal(0, np.sqrt(noise_power / 2), len(sig40)) + 1j * rng.normal(
+        0, np.sqrt(noise_power / 2), len(sig40)
+    )
+    return cap20.encode(
+        np.clip(np.round((sig40 + noise).real), -511, 511)
+        + 1j * np.clip(np.round((sig40 + noise).imag), -511, 511)
+    )
 
 
 def extract_ltf_csi(raw_or_samples, sample_rate=40_000_000, min_snr_db=6.0, min_cir_peak=8.0):
@@ -120,7 +126,7 @@ def extract_ltf_csi(raw_or_samples, sample_rate=40_000_000, min_snr_db=6.0, min_
     ltf_ref = LTF_FFT[ACTIVE_BINS]
 
     for start in range(search_lo, search_hi + 1):
-        seg = x[start:start + 128] * rot
+        seg = x[start : start + 128] * rot
         y1 = np.fft.fft(seg[:64])
         y2 = np.fft.fft(seg[64:128])
         y_avg = 0.5 * (y1 + y2)
@@ -148,17 +154,22 @@ def extract_ltf_csi(raw_or_samples, sample_rate=40_000_000, min_snr_db=6.0, min_
             amps = np.abs(h_avg)
             norm = float(np.linalg.norm(amps))
             if norm > 0:
-                best = (score, {
-                    'sample_20m': start,
-                    'plateau': round(float(plateau[best_p]), 4),
-                    'cfo_hz': round(cfo_hz, 1),
-                    'snr_db': round(snr_db, 2),
-                    'active_to_null_db': round(float(10.0 * np.log10(active_pow / max(null_pow, 1e-12))), 2),
-                    'cir_peak_ratio': round(cir_peak, 2),
-                    'peak_tap': peak_tap,
-                    'subcarriers': 52,
-                    'amplitudes': [round(float(v), 5) for v in (amps / norm)],
-                })
+                best = (
+                    score,
+                    {
+                        'sample_20m': start,
+                        'plateau': round(float(plateau[best_p]), 4),
+                        'cfo_hz': round(cfo_hz, 1),
+                        'snr_db': round(snr_db, 2),
+                        'active_to_null_db': round(
+                            float(10.0 * np.log10(active_pow / max(null_pow, 1e-12))), 2
+                        ),
+                        'cir_peak_ratio': round(cir_peak, 2),
+                        'peak_tap': peak_tap,
+                        'subcarriers': 52,
+                        'amplitudes': [round(float(v), 5) for v in (amps / norm)],
+                    },
+                )
     return best[1] if best is not None else None
 
 

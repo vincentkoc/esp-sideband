@@ -1,4 +1,5 @@
 """Map 2.4 GHz energy, not packets. Input: 16 MS/s ESP-SDR CAP20 bursts."""
+
 import argparse
 import json
 import sys
@@ -11,12 +12,22 @@ from . import cap20, sdr
 CENTERS = tuple(range(2405, 2481, 5))
 
 WIFI_OVERLAP = {
-    11: 'WiFi 1', 12: 'WiFi 1', 13: 'WiFi 1', 14: 'WiFi 1',
+    11: 'WiFi 1',
+    12: 'WiFi 1',
+    13: 'WiFi 1',
+    14: 'WiFi 1',
     15: 'gap',
-    16: 'WiFi 6', 17: 'WiFi 6', 18: 'WiFi 6', 19: 'WiFi 6',
+    16: 'WiFi 6',
+    17: 'WiFi 6',
+    18: 'WiFi 6',
+    19: 'WiFi 6',
     20: 'gap',
-    21: 'WiFi 11', 22: 'WiFi 11', 23: 'WiFi 11', 24: 'WiFi 11',
-    25: 'edge', 26: 'edge',
+    21: 'WiFi 11',
+    22: 'WiFi 11',
+    23: 'WiFi 11',
+    24: 'WiFi 11',
+    25: 'edge',
+    26: 'edge',
 }
 
 
@@ -25,14 +36,14 @@ def measure(raw):
     samples = np.array(cap20.decode(raw))
     if len(samples) < 256 or not np.any(samples != samples[0]):
         raise ValueError('short or flat burst')
-    frames = samples[:len(samples) // 256 * 256].reshape(-1, 256)
+    frames = samples[: len(samples) // 256 * 256].reshape(-1, 256)
     clipped = (np.maximum(abs(frames.real), abs(frames.imag)) >= 510).any(axis=1)
     baseband = frames - frames.mean(axis=1, keepdims=True)
     hz, power = sdr.spectra(baseband.ravel(), 16_000_000, 256)
     band = (abs(hz) >= 125_000) & (abs(hz) <= 1_000_000)
     # Undo the Hann window's equivalent noise bandwidth, in FFT bins.
     win = np.hanning(256)
-    enbw = len(win) * np.sum(win**2) / win.sum()**2
+    enbw = len(win) * np.sum(win**2) / win.sum() ** 2
     levels = power[~clipped][:, band].sum(axis=1) / enbw
     return (10 * np.log10(np.maximum(levels, 1e-12))).tolist(), int(clipped.sum())
 
@@ -53,13 +64,19 @@ def summarize(bursts, margin=10):
         floor, peak = np.percentile(samples, [10, 95])
         count = np.count_nonzero(np.asarray(samples) >= floor + margin)
         total = len(samples) + clips[mhz]
-        rows.append(dict(
-            channel=ch, mhz=mhz, wifi=WIFI_OVERLAP.get(ch, ''),
-            windows=len(samples), clipped=clips[mhz],
-            clipped_pct=round(100 * clips[mhz] / total, 2),
-            p10_dbfs=round(float(floor), 2), p95_dbfs=round(float(peak), 2),
-            elevated_pct=round(100 * int(count) / len(samples), 2),
-        ))
+        rows.append(
+            dict(
+                channel=ch,
+                mhz=mhz,
+                wifi=WIFI_OVERLAP.get(ch, ''),
+                windows=len(samples),
+                clipped=clips[mhz],
+                clipped_pct=round(100 * clips[mhz] / total, 2),
+                p10_dbfs=round(float(floor), 2),
+                p95_dbfs=round(float(peak), 2),
+                elevated_pct=round(100 * int(count) / len(samples), 2),
+            )
+        )
     return {'margin_db': margin, 'window_us': 16, 'channels': rows}
 
 
@@ -67,9 +84,12 @@ def _aligned_channels(baseline, active):
     """Use the same (channel, center) pairs for numeric and plotted comparisons."""
     base = baseline['channels']
     act_by_ch = {r['channel']: r for r in active['channels']}
-    if (len(act_by_ch) != len(active['channels']) or len(base) != len(act_by_ch)
-            or {r['channel'] for r in base} != act_by_ch.keys()
-            or any(act_by_ch[r['channel']]['mhz'] != r['mhz'] for r in base)):
+    if (
+        len(act_by_ch) != len(active['channels'])
+        or len(base) != len(act_by_ch)
+        or {r['channel'] for r in base} != act_by_ch.keys()
+        or any(act_by_ch[r['channel']]['mhz'] != r['mhz'] for r in base)
+    ):
         raise ValueError('reports have different channel grids')
     return [act_by_ch[r['channel']] for r in base]
 
@@ -80,15 +100,21 @@ def compare(baseline, active):
     rows = []
     for b, a in sorted(pairs, key=lambda pair: pair[0]['channel']):
         ch = b['channel']
-        rows.append(dict(
-            channel=ch, mhz=b['mhz'], wifi=WIFI_OVERLAP.get(ch, ''),
-            base_p95_dbfs=b['p95_dbfs'], active_p95_dbfs=a['p95_dbfs'],
-            delta_p95_db=round(a['p95_dbfs'] - b['p95_dbfs'], 2),
-            delta_p10_db=round(a['p10_dbfs'] - b['p10_dbfs'], 2),
-            base_elevated_pct=b['elevated_pct'], active_elevated_pct=a['elevated_pct'],
-            delta_elevated_pct=round(a['elevated_pct'] - b['elevated_pct'], 2),
-            clipped=b.get('clipped', 0) + a.get('clipped', 0),
-        ))
+        rows.append(
+            dict(
+                channel=ch,
+                mhz=b['mhz'],
+                wifi=WIFI_OVERLAP.get(ch, ''),
+                base_p95_dbfs=b['p95_dbfs'],
+                active_p95_dbfs=a['p95_dbfs'],
+                delta_p95_db=round(a['p95_dbfs'] - b['p95_dbfs'], 2),
+                delta_p10_db=round(a['p10_dbfs'] - b['p10_dbfs'], 2),
+                base_elevated_pct=b['elevated_pct'],
+                active_elevated_pct=a['elevated_pct'],
+                delta_elevated_pct=round(a['elevated_pct'] - b['elevated_pct'], 2),
+                clipped=b.get('clipped', 0) + a.get('clipped', 0),
+            )
+        )
     return {
         'gain_match': baseline.get('gain_index') == active.get('gain_index'),
         'baseline_gain': baseline.get('gain_index'),
@@ -101,17 +127,21 @@ def bars(report):
     for r in report['channels']:
         wifi = r.get('wifi') or WIFI_OVERLAP.get(r['channel'], '')
         warning = f"  ! {r['clipped']} clipped" if r['clipped'] else ''
-        yield (f"{r['channel']:2} {r['mhz']} MHz ({wifi:7}) {r['p95_dbfs']:6.1f} dBFS "
-               f"{r['elevated_pct']:5.1f}% " + '▮' * round(r['elevated_pct'] / 4) + warning)
+        yield (
+            f"{r['channel']:2} {r['mhz']} MHz ({wifi:7}) {r['p95_dbfs']:6.1f} dBFS "
+            f"{r['elevated_pct']:5.1f}% " + '▮' * round(r['elevated_pct'] / 4) + warning
+        )
 
 
 def compare_bars(diff):
     for r in diff['channels']:
         warn = f"  ! {r['clipped']} clipped" if r['clipped'] else ''
-        yield (f"{r['channel']:2} {r['mhz']} MHz ({r['wifi']:7}) "
-               f"dP95 {r['delta_p95_db']:+5.1f} dB  "
-               f"elev {r['base_elevated_pct']:5.1f}% -> {r['active_elevated_pct']:5.1f}% "
-               f"({r['delta_elevated_pct']:+5.1f}%){warn}")
+        yield (
+            f"{r['channel']:2} {r['mhz']} MHz ({r['wifi']:7}) "
+            f"dP95 {r['delta_p95_db']:+5.1f} dB  "
+            f"elev {r['base_elevated_pct']:5.1f}% -> {r['active_elevated_pct']:5.1f}% "
+            f"({r['delta_elevated_pct']:+5.1f}%){warn}"
+        )
 
 
 def plot(report, output, compare_report=None, title=None):
@@ -120,6 +150,7 @@ def plot(report, output, compare_report=None, title=None):
     if out.exists():
         raise FileExistsError(f'output already exists: {out}')
     import matplotlib
+
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
@@ -131,17 +162,28 @@ def plot(report, output, compare_report=None, title=None):
     clips = [r.get('clipped', 0) for r in report['channels']]
 
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 6.2), sharex=True, dpi=140)
-    wifi_bands = [(10.6, 14.4, 'Wi-Fi Ch 1', '#dbeafe'),
-                  (15.6, 19.4, 'Wi-Fi Ch 6', '#dcfce7'),
-                  (20.6, 24.4, 'Wi-Fi Ch 11', '#fee2e2')]
+    wifi_bands = [
+        (10.6, 14.4, 'Wi-Fi Ch 1', '#dbeafe'),
+        (15.6, 19.4, 'Wi-Fi Ch 6', '#dcfce7'),
+        (20.6, 24.4, 'Wi-Fi Ch 11', '#fee2e2'),
+    ]
     for ax in (ax1, ax2):
         for lo, hi, label, color in wifi_bands:
             ax.axvspan(lo, hi, color=color, alpha=0.45, zorder=0)
         ax.grid(axis='y', linestyle='--', alpha=0.4)
 
     for lo, hi, label, _ in wifi_bands:
-        ax1.text((lo + hi) / 2, 0.96, label, transform=ax1.get_xaxis_transform(),
-                 ha='center', va='top', fontsize=8.5, fontweight='bold', color='#334155')
+        ax1.text(
+            (lo + hi) / 2,
+            0.96,
+            label,
+            transform=ax1.get_xaxis_transform(),
+            ha='center',
+            va='top',
+            fontsize=8.5,
+            fontweight='bold',
+            color='#334155',
+        )
 
     ax1.plot(chs, p10, 'o--', color='#64748b', label='P10 floor (baseline)', linewidth=1.5)
     ax1.plot(chs, p95, 's-', color='#1d4ed8', label='P95 peak (baseline)', linewidth=2.0)
@@ -195,7 +237,9 @@ def main():
     if other is not None:
         diff = compare(data, other)
         if not diff['gain_match']:
-            print(f"warning: gain mismatch ({diff['baseline_gain']} vs {diff['active_gain']})", file=sys.stderr)
+            print(
+                f"warning: gain mismatch ({diff['baseline_gain']} vs {diff['active_gain']})", file=sys.stderr
+            )
         print('ch  center    band       dP95      elevated windows')
         print(*compare_bars(diff), sep='\n')
     else:

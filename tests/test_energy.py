@@ -1,15 +1,17 @@
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import Mock
-import zlib
+
 import numpy as np
+
 from esp_sideband import cap20, energy, sweep
 
 
 def tone(bin_number, dc=0, amp_hi=128):
     t = np.arange(512)
-    y = np.where(t < 256, 8, amp_hi) * np.exp(2j*np.pi*t*bin_number/256)
+    y = np.where(t < 256, 8, amp_hi) * np.exp(2j * np.pi * t * bin_number / 256)
     return cap20.encode(np.round(y) + dc)
 
 
@@ -42,7 +44,7 @@ class EnergyTest(unittest.TestCase):
         for b in (8, -8):
             levels, clipped = energy.measure(tone(b, 60))
             self.assertEqual(clipped, 0)
-            self.assertAlmostEqual(levels[1], -12.04, delta=.1)
+            self.assertAlmostEqual(levels[1], -12.04, delta=0.1)
             self.assertLess(max(energy.measure(tone(b * 4))[0]), -55)
 
     def test_grid(self):
@@ -55,8 +57,10 @@ class EnergyTest(unittest.TestCase):
 
     def test_compare_and_plot(self):
         base = {'gain_index': 43, **energy.summarize((mhz, tone(8, amp_hi=64)) for mhz in energy.CENTERS)}
-        active = {'gain_index': 43, **energy.summarize(
-            (mhz, tone(8, amp_hi=256 if mhz == 2465 else 64)) for mhz in energy.CENTERS)}
+        active = {
+            'gain_index': 43,
+            **energy.summarize((mhz, tone(8, amp_hi=256 if mhz == 2465 else 64)) for mhz in energy.CENTERS),
+        }
         diff = energy.compare(base, active)
         self.assertTrue(diff['gain_match'])
         ch23 = [r for r in diff['channels'] if r['channel'] == 23][0]
@@ -83,10 +87,14 @@ class SweepProtocol(unittest.TestCase):
         s = Mock()
         replies = []
         gen = sweep.capture(s, 1, {})
-        s.readline.side_effect = lambda n: (s.write.call_args.args[0] if s.write.call_args.args[0].startswith(b'SYNC') else replies.pop(0))
-        replies.extend([b'C6SDR 6 burst 16380\n', sweep.REVISION.encode()+b'\n',
-                        b'LIMITS {"gain":[0,80,1]}\n'] + [b'OK\n'] * 5 +
-                       [b'DATA 16380 0 15\n', b'OK\n'])
+        s.readline.side_effect = lambda n: (
+            s.write.call_args.args[0] if s.write.call_args.args[0].startswith(b'SYNC') else replies.pop(0)
+        )
+        replies.extend(
+            [b'C6SDR 6 burst 16380\n', sweep.REVISION.encode() + b'\n', b'LIMITS {"gain":[0,80,1]}\n']
+            + [b'OK\n'] * 5
+            + [b'DATA 16380 0 15\n', b'OK\n']
+        )
         s.read.return_value = bytes(40950)
         with self.assertRaisesRegex(ValueError, 'damaged burst'):
             next(gen)
@@ -95,9 +103,11 @@ class SweepProtocol(unittest.TestCase):
     def test_auto_gain_steps_down_until_unclipped(self):
         s = Mock()
         state = {'gain': None, 'seq': 0, 'last_raw': None}
+
         def write(cmd):
             if cmd.startswith(b'GAIN MANUAL '):
                 state['gain'] = int(cmd.split()[2])
+
         def readline(n):
             cmd = s.write.call_args.args[0]
             if cmd.startswith(b'SYNC'):
@@ -114,6 +124,7 @@ class SweepProtocol(unittest.TestCase):
                 state['last_raw'] = raw
                 return f'DATA 16380 {zlib.crc32(raw):08x} 1\n'.encode()
             return b'OK\n'
+
         s.write.side_effect = write
         s.readline.side_effect = readline
         s.read.side_effect = lambda n: state['last_raw']
@@ -128,9 +139,15 @@ class SweepProtocol(unittest.TestCase):
 
     def test_explicit_gain_bounds(self):
         s = Mock()
-        replies = [b'C6SDR 6 burst 16380\n', sweep.REVISION.encode()+b'\n',
-                   b'LIMITS {"gain":[10,70,2]}\n', b'OK\n']
-        s.readline.side_effect = lambda n: (s.write.call_args.args[0] if s.write.call_args.args[0].startswith(b'SYNC') else replies.pop(0))
+        replies = [
+            b'C6SDR 6 burst 16380\n',
+            sweep.REVISION.encode() + b'\n',
+            b'LIMITS {"gain":[10,70,2]}\n',
+            b'OK\n',
+        ]
+        s.readline.side_effect = lambda n: (
+            s.write.call_args.args[0] if s.write.call_args.args[0].startswith(b'SYNC') else replies.pop(0)
+        )
         with self.assertRaisesRegex(ValueError, 'outside receiver limits'):
             next(sweep.capture(s, 1, {}, gain=11))
         s.write.assert_called_with(b'RELEASE\n')

@@ -3,8 +3,8 @@
 import argparse
 import importlib
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from . import adsb, cap20, device, sdr
 
@@ -82,10 +82,14 @@ def main(argv=None):
             reader = adsb.read_cu8 if args.format == "cu8" else cap20.read_burst
             result = {"frames": adsb.decode_iq(reader(args.input))}
         elif args.action == "capabilities":
-            result = {"offline": ["cap20-spectrum", "waterfall", "df17-crc", "df17-iq"],
-                      "field_modules": list(MODULE_COMMANDS.keys()),
-                      "board": "xiao-nrf52840-sense", "native": ["usb-control"],
-                      "external_profile": "sx1262-lab-rx", "hardware_checked": False}
+            result = {
+                "offline": ["cap20-spectrum", "waterfall", "df17-crc", "df17-iq"],
+                "field_modules": list(MODULE_COMMANDS.keys()),
+                "board": "xiao-nrf52840-sense",
+                "native": ["usb-control"],
+                "external_profile": "sx1262-lab-rx",
+                "hardware_checked": False,
+            }
         elif args.action == "device":
             binding = device.Binding.load(args.binding, args.port)
             result = device.device_command(binding, args.operation)

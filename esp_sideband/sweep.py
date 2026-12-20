@@ -1,15 +1,16 @@
 """Receive-only XIAO ESP32-C6 sweep. Requires ESP-SDR already running."""
+
 import argparse
-from contextlib import closing, contextmanager
 import hashlib
 import json
 import subprocess
 import sys
 import time
 import zlib
+from contextlib import closing, contextmanager
 
-from .energy import CENTERS, measure, summarize
 from .cap20 import HEADER
+from .energy import CENTERS, measure, summarize
 
 REVISION = '3ab3b65bb62f2d9427ee33c2c3b627427e729294'
 
@@ -24,13 +25,18 @@ def require_serial(parser):
 
 def check_binding(port, location, serial_hash):
     from serial.tools.list_ports import comports
+
     matches = [p for p in comports() if p.device == port]
     if len(matches) != 1:
         raise ValueError('ambiguous or missing port')
     p = matches[0]
-    if (sys.platform != 'darwin' or not port.startswith('/dev/cu.usbmodem') or
-            (p.vid, p.pid, p.location) != (0x303A, 0x1001, location) or not p.serial_number or
-            hashlib.sha256(p.serial_number.encode()).hexdigest() != serial_hash):
+    if (
+        sys.platform != 'darwin'
+        or not port.startswith('/dev/cu.usbmodem')
+        or (p.vid, p.pid, p.location) != (0x303A, 0x1001, location)
+        or not p.serial_number
+        or hashlib.sha256(p.serial_number.encode()).hexdigest() != serial_hash
+    ):
         raise ValueError('not the allocated C6')
 
 
@@ -38,8 +44,12 @@ def check_binding(port, location, serial_hash):
 def bound_serial(parser, port, location, serial_hash, *, baudrate=115200, timeout=1):
     serial = require_serial(parser)
     check_binding(port, location, serial_hash)
-    busy = subprocess.run(['/usr/sbin/lsof', '-nP', '-t', port, port.replace('/cu.', '/tty.')],
-                          capture_output=True, timeout=5, check=False)
+    busy = subprocess.run(
+        ['/usr/sbin/lsof', '-nP', '-t', port, port.replace('/cu.', '/tty.')],
+        capture_output=True,
+        timeout=5,
+        check=False,
+    )
     if busy.returncode != 1 or busy.stdout or busy.stderr:
         parser.error('port busy or unavailable')
     with serial.Serial(port, baudrate, timeout=timeout, write_timeout=timeout, exclusive=True) as stream:
@@ -61,7 +71,7 @@ def capture(stream, rounds, settings, gain=None, auto_gain=False):
 
     def grab_burst(mhz, seen):
         set_value(f'FREQ {mhz}')
-        time.sleep(.02)
+        time.sleep(0.02)
         m = HEADER.fullmatch(reply('CAP20 16380 6'))
         if not m or int(m[1]) != 16380:
             raise ValueError('bad capture header')
@@ -79,8 +89,7 @@ def capture(stream, rounds, settings, gain=None, auto_gain=False):
     if reply(nonce).strip() != nonce.encode():
         raise ValueError('sync failed')
     try:
-        if (reply('INFO').strip() != b'C6SDR 6 burst 16380' or
-                REVISION.encode() not in reply('VERSION?')):
+        if reply('INFO').strip() != b'C6SDR 6 burst 16380' or REVISION.encode() not in reply('VERSION?'):
             raise ValueError('requires qualified C6 burst firmware')
         limits = json.loads(reply('LIMITS?').removeprefix(b'LIMITS '))
         lo, hi, step = limits['gain']
@@ -94,7 +103,7 @@ def capture(stream, rounds, settings, gain=None, auto_gain=False):
             chosen = gain
         for pin in (3, 14):
             set_value(f'GPIO {pin} 0')
-            time.sleep(.1)
+            time.sleep(0.1)
         set_value('BANDWIDTH 12')
         seen = set()
         probe_history = []
@@ -117,7 +126,7 @@ def capture(stream, rounds, settings, gain=None, auto_gain=False):
             set_value(f'GAIN MANUAL {chosen}')
         settings.update(gain_index=chosen, rounds=rounds, sample_rate=16000000)
         for i in range(rounds):
-            for mhz in CENTERS[::1 if i % 2 == 0 else -1]:
+            for mhz in CENTERS[:: 1 if i % 2 == 0 else -1]:
                 yield mhz, grab_burst(mhz, seen)
     finally:
         reply('RELEASE')
@@ -131,15 +140,17 @@ def main():
     p.add_argument('--rounds', type=int, default=12)
     g = p.add_mutually_exclusive_group()
     g.add_argument('--gain', type=int, help='fixed manual gain index')
-    g.add_argument('--auto-gain', action='store_true',
-                   help='probe channels and step gain down until unclipped')
+    g.add_argument(
+        '--auto-gain', action='store_true', help='probe channels and step gain down until unclipped'
+    )
     args = p.parse_args()
     if not 1 <= args.rounds <= 32:
         p.error('rounds must be 1..32')
     settings = {}
     with bound_serial(p, args.port, args.location, args.serial_sha256, baudrate=2000000, timeout=3) as stream:
-        with closing(capture(stream, args.rounds, settings,
-                             gain=args.gain, auto_gain=args.auto_gain)) as bursts:
+        with closing(
+            capture(stream, args.rounds, settings, gain=args.gain, auto_gain=args.auto_gain)
+        ) as bursts:
             result = summarize(bursts)
     print(json.dumps({**settings, **result}, allow_nan=False))
 

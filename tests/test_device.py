@@ -1,11 +1,11 @@
 import json
 import os
-from pathlib import Path
 import socket
-from subprocess import CompletedProcess
-from tempfile import TemporaryDirectory
 import threading
 import unittest
+from pathlib import Path
+from subprocess import CompletedProcess
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from esp_sideband import device
@@ -33,8 +33,13 @@ class Selection(unittest.TestCase):
         self.path.chmod(0o644)
         with self.assertRaises(ValueError):
             device.Binding.load(self.path, self.port)
-        for key, value in (("vid", "ffff"), ("pid", "0045"), ("location", "*"),
-                           ("location", "0x00000000"), ("extra", "auto")):
+        for key, value in (
+            ("vid", "ffff"),
+            ("pid", "0045"),
+            ("location", "*"),
+            ("location", "0x00000000"),
+            ("extra", "auto"),
+        ):
             with self.subTest(key=key, value=value), patch.dict(self.row, {key: value}):
                 self.save()
                 with self.assertRaises(ValueError):
@@ -53,8 +58,13 @@ class Selection(unittest.TestCase):
             run.return_value = CompletedProcess([], 0, good, b"")
             self.assertEqual(device.registry(self.binding), (b"789", True))
             self.assertEqual(run.call_args.args[0][1:], [self.port, self.binding.tty])
-            for bad in (b"", good + good, good.replace(b"abc", b"abd"),
-                        good.replace(b"8045", b"0045"), good.replace(b"2886", b"1234")):
+            for bad in (
+                b"",
+                good + good,
+                good.replace(b"abc", b"abd"),
+                good.replace(b"8045", b"0045"),
+                good.replace(b"2886", b"1234"),
+            ):
                 run.return_value = CompletedProcess([], 0, bad, b"")
                 with self.assertRaises(ValueError):
                     device.registry(self.binding)
@@ -64,8 +74,7 @@ class Selection(unittest.TestCase):
             run.return_value = CompletedProcess([], 1, b"", b"")
             device.check_holders(self.binding)
             self.assertEqual(run.call_args.args[0][-2:], [self.port, self.binding.tty])
-            for code, out, err in ((0, b"p5\n", b""), (1, b"", b"warning"),
-                                   (2, b"", b""), (0, b"", b"")):
+            for code, out, err in ((0, b"p5\n", b""), (1, b"", b"warning"), (2, b"", b""), (0, b"", b"")):
                 run.return_value = CompletedProcess([], code, out, err)
                 with self.assertRaises(ValueError):
                     device.check_holders(self.binding)
@@ -93,11 +102,17 @@ class Selection(unittest.TestCase):
     @patch("esp_sideband.device.registry")
     def test_replacement_aborts_before_serial_data(self, registry, nodes, holders):
         import fcntl
+
         registry.side_effect = [(b"1", True), (b"2", True)]
         nodes.return_value = ((1, 2, 3), (4, 5, 6))
-        with patch.object(device.sys, "platform", "darwin"), patch.object(os, "open", return_value=4), \
-                patch.object(os, "fstat"), patch.object(os, "close") as close, \
-                patch.object(fcntl, "ioctl"), patch.object(device, "exchange") as exchange:
+        with (
+            patch.object(device.sys, "platform", "darwin"),
+            patch.object(os, "open", return_value=4),
+            patch.object(os, "fstat"),
+            patch.object(os, "close") as close,
+            patch.object(fcntl, "ioctl"),
+            patch.object(device, "exchange") as exchange,
+        ):
             with self.assertRaisesRegex(ValueError, "changed"):
                 device.device_command(self.binding, "caps")
             close.assert_called_once_with(4)
@@ -108,6 +123,7 @@ class Selection(unittest.TestCase):
             with self.subTest(response=response):
                 client, peer = socket.socketpair()
                 with client, peer:
+
                     def serve():
                         buf = b""
                         while not buf.endswith(b"\n"):
@@ -118,6 +134,7 @@ class Selection(unittest.TestCase):
                         if buf == b"PING\n":
                             peer.sendall(response)
                         peer.shutdown(socket.SHUT_WR)
+
                     worker = threading.Thread(target=serve)
                     worker.start()
                     try:
@@ -134,6 +151,7 @@ class Selection(unittest.TestCase):
         import fcntl
         import pty
         import termios
+
         for action, caps, expected in (
             ("caps", b"SB/1 USB LORA=NONE RF=IDLE", "none"),
             ("lora-rx", b"SB/1 USB LORA=SX1262_RX RF=IDLE", "match"),
@@ -146,8 +164,10 @@ class Selection(unittest.TestCase):
                 ids = ((info.st_dev, info.st_ino, info.st_rdev), ())
                 key = (b"321", True)
                 requests = []
+
                 def serve():
                     from select import select
+
                     for reply in (caps, b"SB/1 LAB MATCH"):
                         if not select([master], [], [], 1)[0]:
                             return
@@ -156,15 +176,18 @@ class Selection(unittest.TestCase):
                         os.write(master, reply + b"\n")
                         if action == "caps" or expected is None:
                             return
+
                 thread = threading.Thread(target=serve)
                 thread.start()
                 try:
-                    with patch.object(device, "preflight", return_value=(key, ids)), \
-                            patch.object(device, "registry", return_value=key), \
-                            patch.object(device, "nodes", return_value=ids), \
-                            patch.object(device, "check_holders"), \
-                            patch.object(os, "open", return_value=os.dup(slave)), \
-                            patch.object(fcntl, "ioctl") as ioctl:
+                    with (
+                        patch.object(device, "preflight", return_value=(key, ids)),
+                        patch.object(device, "registry", return_value=key),
+                        patch.object(device, "nodes", return_value=ids),
+                        patch.object(device, "check_holders"),
+                        patch.object(os, "open", return_value=os.dup(slave)),
+                        patch.object(fcntl, "ioctl") as ioctl,
+                    ):
                         if expected is None:
                             with self.assertRaises(ValueError):
                                 device.device_command(self.binding, action)
@@ -173,7 +196,9 @@ class Selection(unittest.TestCase):
                             field = "lora_profile" if action == "caps" else "lab_packet"
                             self.assertEqual(result[field], expected)
                         self.assertEqual(ioctl.call_args_list[0].args[1], termios.TIOCEXCL)
-                    self.assertEqual(requests, [b"CAPS?\n", b"LORA RX\n"] if expected == "match" else [b"CAPS?\n"])
+                    self.assertEqual(
+                        requests, [b"CAPS?\n", b"LORA RX\n"] if expected == "match" else [b"CAPS?\n"]
+                    )
                 finally:
                     thread.join(2)
                     os.close(master)
@@ -182,6 +207,7 @@ class Selection(unittest.TestCase):
     @unittest.skipUnless(device.sys.platform == "darwin", "macOS lsof")
     def test_real_holder_parser_on_owned_pty(self):
         import pty
+
         master, slave = pty.openpty()
         other_master, other_slave = pty.openpty()
         try:

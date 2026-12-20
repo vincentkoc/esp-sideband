@@ -1,12 +1,13 @@
 """Zero-bloat frameless desktop window launcher for ESP-Sideband (Chrome/Brave --app mode)."""
+
 import argparse
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import threading
-from urllib.parse import urlencode
 import webbrowser
+from pathlib import Path
+from urllib.parse import urlencode
 
 from . import console
 
@@ -60,13 +61,19 @@ def main(argv=None):
     actions = {}
     if args.subg_local:
         from . import weather
+
         actions["scan-subg"] = lambda: weather.scan_band(432.80, 434.80, 0.05, 30)
     elif args.subg_cmd:
         actions["scan-subg"] = lambda: console._cmd_json_probe(args.subg_cmd, timeout=30)
     if args.sweep_cmd:
         actions["sweep-24g"] = lambda: console._cmd_json_probe(args.sweep_cmd, timeout=90)
-    state = console.ConsoleState(energy_base=energy_base, energy_active=energy_act,
-                                 subg_scan=subg_scan, source_label="demo" if args.demo else "app", actions=actions)
+    state = console.ConsoleState(
+        energy_base=energy_base,
+        energy_active=energy_act,
+        subg_scan=subg_scan,
+        source_label="demo" if args.demo else "app",
+        actions=actions,
+    )
     stop = threading.Event()
     if args.demo:
         threading.Thread(target=console.generate_demo_stream, args=(state, stop, 0.05), daemon=True).start()
@@ -77,7 +84,6 @@ def main(argv=None):
     print(f"ESP-Sideband app: {url} (Ctrl-C to stop)", flush=True)
     srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
     srv_thread.start()
-    proc = None
     try:
         if not args.no_open:
             cmd = build_browser_command(url, pocket=args.pocket)

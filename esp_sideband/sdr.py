@@ -12,7 +12,7 @@ def spectra(samples, rate, size):
         raise ValueError("FFT size must be a power of two in [8, 8192] within the burst")
     # Non-overlapping frames; omit only the incomplete final window.
     frame_count = len(samples) // size
-    frames = np.asarray(samples[:frame_count * size]).reshape(frame_count, size)
+    frames = np.asarray(samples[: frame_count * size]).reshape(frame_count, size)
     window = np.hanning(size)
     fft = np.fft.fftshift(np.fft.fft(frames * window, axis=1), axes=1)
     power = np.abs(fft / (512 * window.sum())) ** 2
@@ -22,6 +22,7 @@ def spectra(samples, rate, size):
 
 def render(samples, rate, size, path):
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     import numpy as np
@@ -34,15 +35,26 @@ def render(samples, rate, size, path):
         spectrum.plot(freq / 1e3, mean_db, color="#145d73")
         spectrum.set(title="Mean spectrum", ylabel="Power (dBFS/bin)", xlabel="Baseband offset (kHz)")
         half_bin = rate / (2 * size)
-        extent = ((freq[0] - half_bin) / 1e3, (freq[-1] + half_bin) / 1e3,
-                  0, 1000 * len(power) * size / rate)
-        plot = waterfall.imshow(rows_db, extent=extent, origin="lower", aspect="auto",
-                                interpolation="nearest", cmap="magma", vmin=-90, vmax=0)
+        extent = ((freq[0] - half_bin) / 1e3, (freq[-1] + half_bin) / 1e3, 0, 1000 * len(power) * size / rate)
+        plot = waterfall.imshow(
+            rows_db,
+            extent=extent,
+            origin="lower",
+            aspect="auto",
+            interpolation="nearest",
+            cmap="magma",
+            vmin=-90,
+            vmax=0,
+        )
         waterfall.set(title="Waterfall", xlabel="Baseband offset (kHz)", ylabel="Burst time (ms)")
         fig.colorbar(plot, ax=waterfall, label="dBFS/bin")
         with path.open("xb") as stream:
             fig.savefig(stream, format="png", dpi=140)
     finally:
         plt.close(fig)
-    return {"samples": len(samples), "fft_size": size, "frames": len(power),
-            "peak_hz": float(freq[mean_db.argmax()])}
+    return {
+        "samples": len(samples),
+        "fft_size": size,
+        "frames": len(power),
+        "peak_hz": float(freq[mean_db.argmax()]),
+    }

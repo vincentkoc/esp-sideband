@@ -56,8 +56,11 @@ class ConsoleTest(unittest.TestCase):
             launched.append(popen(*args, **kwargs))
             return launched[-1]
 
-        with patch.object(console, "start_server") as start, patch("builtins.print"), \
-                patch.object(subprocess, "Popen", side_effect=record):
+        with (
+            patch.object(console, "start_server") as start,
+            patch("builtins.print"),
+            patch.object(subprocess, "Popen", side_effect=record),
+        ):
             start.return_value.server_address = ("127.0.0.1", 8765)
             console.main(["--csi-cmd", cmd])
         self.assertIsNotNone(launched[0].poll())
@@ -72,15 +75,20 @@ class ConsoleTest(unittest.TestCase):
 
     def test_state_sse_pwa_and_actions(self):
         fake_scan = {
-            "start_mhz": 433.0, "stop_mhz": 434.0, "band_median_dbm": -92.0,
+            "start_mhz": 433.0,
+            "stop_mhz": 434.0,
+            "band_median_dbm": -92.0,
             "top_peaks": [{"mhz": 433.05, "max": -71.0}],
             "channels": [{"mhz": 433.05, "median": -78.0, "p95": -74.0, "max": -71.0}],
         }
         tuned = []
-        st = console.ConsoleState(source_label="unit-test", actions={
-            "scan-subg": lambda: fake_scan,
-            "channel": tuned.append,
-        })
+        st = console.ConsoleState(
+            source_label="unit-test",
+            actions={
+                "scan-subg": lambda: fake_scan,
+                "channel": tuned.append,
+            },
+        )
         for i in range(1350):
             st.push_csi_line(packet(i, shift=8 if 1260 <= i < 1272 else 0))
         snap = st.snapshot()
@@ -107,9 +115,12 @@ class ConsoleTest(unittest.TestCase):
             self.assertTrue(first.startswith("data: "))
             sse.readline()  # blank delimiter
 
-            req = Request(f"http://127.0.0.1:{port}/api/action",
-                          data=json.dumps({"action": "scan-subg"}).encode(),
-                          headers={"Content-Type": "application/json"}, method="POST")
+            req = Request(
+                f"http://127.0.0.1:{port}/api/action",
+                data=json.dumps({"action": "scan-subg"}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             started = json.loads(urlopen(req).read().decode())
             self.assertEqual(started["started"], "scan-subg")
 
@@ -126,17 +137,23 @@ class ConsoleTest(unittest.TestCase):
             self.assertTrue(got_subg)
 
             # Channel tune action.
-            req_ch = Request(f"http://127.0.0.1:{port}/api/action",
-                             data=json.dumps({"action": "channel", "channel": 6}).encode(),
-                             headers={"Content-Type": "application/json"}, method="POST")
+            req_ch = Request(
+                f"http://127.0.0.1:{port}/api/action",
+                data=json.dumps({"action": "channel", "channel": 6}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             ch_res = json.loads(urlopen(req_ch).read().decode())
             self.assertEqual(ch_res["channel"], 6)
             self.assertEqual(tuned, [6])
 
             # Unknown action rejected cleanly.
-            bad = Request(f"http://127.0.0.1:{port}/api/action",
-                          data=json.dumps({"action": "transmit"}).encode(),
-                          headers={"Content-Type": "application/json"}, method="POST")
+            bad = Request(
+                f"http://127.0.0.1:{port}/api/action",
+                data=json.dumps({"action": "transmit"}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
             with self.assertRaises(HTTPError) as ctx:
                 urlopen(bad)
             self.assertEqual(ctx.exception.code, 400)

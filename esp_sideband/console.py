@@ -1,16 +1,18 @@
 """Single-screen high-contrast OLED radio console with SSE push, RX-only actions, and PWA support."""
+
 import argparse
-from collections import deque
-from contextlib import ExitStack
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
-from pathlib import Path
 import queue
 import shlex
 import subprocess
 import threading
 import time
+from collections import deque
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
 import numpy as np
 
 from . import airsea, motion, probe, session
@@ -25,15 +27,17 @@ ICON_SVG = (
     '</svg>'
 )
 
-MANIFEST_JSON = json.dumps({
-    "name": "ESP-Sideband",
-    "short_name": "Sideband",
-    "start_url": "/",
-    "display": "standalone",
-    "background_color": "#000000",
-    "theme_color": "#000000",
-    "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
-})
+MANIFEST_JSON = json.dumps(
+    {
+        "name": "ESP-Sideband",
+        "short_name": "Sideband",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#000000",
+        "theme_color": "#000000",
+        "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}],
+    }
+)
 
 
 def cadence_spectrum(scores, sample_hz):
@@ -72,8 +76,18 @@ def cadence_spectrum(scores, sample_hz):
 
 class ConsoleState:
     """Thread-safe radio state with SSE push and one unified event feed (no MACs or raw payloads)."""
-    def __init__(self, energy_base=None, energy_active=None, subg_scan=None,
-                 airsea=None, lora=None, source_label="rx", actions=None, marks=None):
+
+    def __init__(
+        self,
+        energy_base=None,
+        energy_active=None,
+        subg_scan=None,
+        airsea=None,
+        lora=None,
+        source_label="rx",
+        actions=None,
+        marks=None,
+    ):
         session.build_bundle(energy_base, energy_active, subg_scan, airsea, marks)
         self.lock = threading.Lock()
         self.serial_lock = threading.Lock()
@@ -86,9 +100,16 @@ class ConsoleState:
         self.subg_live = False
         self.airsea = airsea or {"aircraft": 0, "vessels": 0, "frames": 0, "targets": []}
         self.lora = lora or {
-            "freq_mhz": 915.0, "sf": 7, "bw_khz": 125, "cr": "4/5",
-            "sync_word": "0x1424", "marker": "SIDEBAND",
-            "state": "IDLE", "matches": 0, "misses": 0, "timeouts": 0,
+            "freq_mhz": 915.0,
+            "sf": 7,
+            "bw_khz": 125,
+            "cr": "4/5",
+            "sync_word": "0x1424",
+            "marker": "SIDEBAND",
+            "state": "IDLE",
+            "matches": 0,
+            "misses": 0,
+            "timeouts": 0,
         }
         self.csi_channel = None
         self.actions = dict(actions or {})
@@ -116,13 +137,15 @@ class ConsoleState:
         self._last_motion = False
 
     def _log(self, band, freq, metric, tag):
-        self.feed.appendleft({
-            "t": time.strftime("%H:%M:%S"),
-            "band": band,
-            "freq": freq,
-            "metric": metric,
-            "tag": tag,
-        })
+        self.feed.appendleft(
+            {
+                "t": time.strftime("%H:%M:%S"),
+                "band": band,
+                "freq": freq,
+                "metric": metric,
+                "tag": tag,
+            }
+        )
 
     def _seed_feed(self):
         if self.subg_scan and self.subg_scan.get("channels"):
@@ -132,12 +155,27 @@ class ConsoleState:
             self._log("SUB-G", f"{pk['mhz']:.3f} MHz", f"{pk['max']:.1f} dBm", "PEAK")
         if self.energy_base and self.energy_base.get("channels"):
             top = max(self.energy_base["channels"], key=lambda r: r["elevated_pct"])
-            self._log("2.4G", f"{top['mhz']}.000 MHz", f"CH{top['channel']} {top['elevated_pct']:.1f}%", top.get("wifi", "BUSY").upper())
+            self._log(
+                "2.4G",
+                f"{top['mhz']}.000 MHz",
+                f"CH{top['channel']} {top['elevated_pct']:.1f}%",
+                top.get("wifi", "BUSY").upper(),
+            )
         if self.energy_active and self.energy_active.get("channels"):
             top_a = max(self.energy_active["channels"], key=lambda r: r["elevated_pct"])
-            self._log("2.4G", f"{top_a['mhz']}.000 MHz", f"CH{top_a['channel']} {top_a['elevated_pct']:.1f}%", "ACTIVE")
+            self._log(
+                "2.4G",
+                f"{top_a['mhz']}.000 MHz",
+                f"CH{top_a['channel']} {top_a['elevated_pct']:.1f}%",
+                "ACTIVE",
+            )
         if self.airsea and self.airsea.get("frames", 0) > 0:
-            self._log("AIR", "1090.000 MHz", f"{self.airsea['aircraft']} AC / {self.airsea['vessels']} VES", "DF17/AIS")
+            self._log(
+                "AIR",
+                "1090.000 MHz",
+                f"{self.airsea['aircraft']} AC / {self.airsea['vessels']} VES",
+                "DF17/AIS",
+            )
 
     def subscribe(self):
         q = queue.Queue(maxsize=8)
@@ -187,7 +225,9 @@ class ConsoleState:
                 self.energy_base = report
             if report and report.get("channels"):
                 top = max(report["channels"], key=lambda r: r["elevated_pct"])
-                self._log("2.4G", f"{top['mhz']}.000 MHz", f"CH{top['channel']} {top['elevated_pct']:.1f}%", "SWEEP")
+                self._log(
+                    "2.4G", f"{top['mhz']}.000 MHz", f"CH{top['channel']} {top['elevated_pct']:.1f}%", "SWEEP"
+                )
             self._notify_locked(force=True)
 
     def set_csi_channel(self, channel):
@@ -230,6 +270,7 @@ class ConsoleState:
         with self.lock:
             self.busy_action = name
             self._notify_locked(force=True)
+
         def worker():
             try:
                 res = fn()
@@ -246,6 +287,7 @@ class ConsoleState:
                     self.busy_action = None
                     self._notify_locked(force=True)
                 self.action_lock.release()
+
         threading.Thread(target=worker, daemon=True).start()
         return {"started": name}
 
@@ -283,7 +325,9 @@ class ConsoleState:
                     latest = res
                     if res["motion"] and not self._last_motion:
                         freq = 2484 if self.csi_channel == 14 else 2407 + self.csi_channel * 5
-                        self._log("CSI", f"{freq}.000 MHz", f"DIST {res['score']:.3f}", f"EV#{res['events']:02d}")
+                        self._log(
+                            "CSI", f"{freq}.000 MHz", f"DIST {res['score']:.3f}", f"EV#{res['events']:02d}"
+                        )
                     self._last_motion = bool(res["motion"])
             self._notify_locked(force=False)
             return latest
@@ -312,10 +356,15 @@ class ConsoleState:
         types = summary.get("types")
         allowed = range(32) if mode == "adsb" else (*airsea.AIS_BITS, 24)
         # Validate the complete batch before touching any counters or derived labels.
-        if (mode not in ("adsb", "ais") or type(accepted) is not int or accepted < 0
-                or not isinstance(types, dict) or types.keys() - {str(n) for n in allowed}
-                or any(type(n) is not int or n <= 0 for n in types.values())
-                or sum(types.values()) != accepted):
+        if (
+            mode not in ("adsb", "ais")
+            or type(accepted) is not int
+            or accepted < 0
+            or not isinstance(types, dict)
+            or types.keys() - {str(n) for n in allowed}
+            or any(type(n) is not int or n <= 0 for n in types.values())
+            or sum(types.values()) != accepted
+        ):
             raise ValueError("invalid airsea summary")
         with self.lock:
             if mode == "adsb":
@@ -327,12 +376,25 @@ class ConsoleState:
             for k, cnt in sorted(types.items()):
                 label = f"TC{k}" if mode == "adsb" else f"AIS-{k}"
                 kind = "air" if mode == "adsb" else "sea"
-                ang = (hash((kind, label)) % 360)
+                ang = hash((kind, label)) % 360
                 rng = 0.25 + ((hash((label, kind)) % 65) / 100.0)
                 targets = [t for t in targets if t.get("label") != label]
-                targets.append({"kind": kind, "label": label, "bearing_deg": ang, "range_norm": round(rng, 2), "detail": f"{int(cnt)} frames"})
+                targets.append(
+                    {
+                        "kind": kind,
+                        "label": label,
+                        "bearing_deg": ang,
+                        "range_norm": round(rng, 2),
+                        "detail": f"{int(cnt)} frames",
+                    }
+                )
             self.airsea["targets"] = targets[-16:]
-            self._log("AIR" if mode == "adsb" else "SEA", "1090.000 MHz" if mode == "adsb" else "162.000 MHz", f"+{accepted} FRM", mode.upper())
+            self._log(
+                "AIR" if mode == "adsb" else "SEA",
+                "1090.000 MHz" if mode == "adsb" else "162.000 MHz",
+                f"+{accepted} FRM",
+                mode.upper(),
+            )
             self._notify_locked(force=True)
             return {"ok": True, "frames": self.airsea["frames"]}
 
@@ -376,11 +438,30 @@ class ConsoleState:
             "lora": self.lora,
             "hardware": (
                 [{"name": d["name"], "band": d["band"], "status": d["status"]} for d in self.probed_devices]
-                if self.probed_devices else [
-                    {"name": "XIAO ESP32-C6", "band": "2.4G / CSI", "status": "READY" if (self.energy_base or self.total_packets) else "IDLE"},
-                    {"name": "CARDPUTER CC1101", "band": "300-928M", "status": "LIVE" if "scan-subg" in self.actions else ("READY" if self.subg_scan else "IDLE")},
-                    {"name": "XIAO NRF52840", "band": "915M SX1262", "status": self.lora.get("state", "IDLE")},
-                    {"name": "EXTERNAL RTL-SDR", "band": "162/1090M", "status": "FEED" if self.airsea.get("frames") else "IDLE"},
+                if self.probed_devices
+                else [
+                    {
+                        "name": "XIAO ESP32-C6",
+                        "band": "2.4G / CSI",
+                        "status": "READY" if (self.energy_base or self.total_packets) else "IDLE",
+                    },
+                    {
+                        "name": "CARDPUTER CC1101",
+                        "band": "300-928M",
+                        "status": "LIVE"
+                        if "scan-subg" in self.actions
+                        else ("READY" if self.subg_scan else "IDLE"),
+                    },
+                    {
+                        "name": "XIAO NRF52840",
+                        "band": "915M SX1262",
+                        "status": self.lora.get("state", "IDLE"),
+                    },
+                    {
+                        "name": "EXTERNAL RTL-SDR",
+                        "band": "162/1090M",
+                        "status": "FEED" if self.airsea.get("frames") else "IDLE",
+                    },
                 ]
             ),
         }
@@ -391,8 +472,9 @@ class ConsoleState:
 
     def bundle(self):
         with self.lock:
-            return session.build_bundle(self.energy_base, self.energy_active, self.subg_scan,
-                                        self.airsea.copy(), self.marks)
+            return session.build_bundle(
+                self.energy_base, self.energy_active, self.subg_scan, self.airsea.copy(), self.marks
+            )
 
 
 HTML_PAGE = """<!doctype html>
@@ -850,6 +932,7 @@ def make_handler(state):
                 self._send(400, "application/json", json.dumps({"error": str(exc)}))
             else:
                 self._send(200, "application/json", json.dumps(result))
+
     return Handler
 
 
@@ -907,11 +990,20 @@ def main(argv=None):
     ap.add_argument("--energy-active-json", type=Path, help="optional active A/B 2.4 GHz sweep JSON")
     ap.add_argument("--subg-json", type=Path, help="load CC1101 433 MHz band survey JSON")
     ap.add_argument("--bundle", type=Path, help="load multi-band session bundle JSON")
-    ap.add_argument("--subg-local", action="store_true", help="enable live local SPI0.1 CC1101 --scan-band trigger")
+    ap.add_argument(
+        "--subg-local", action="store_true", help="enable live local SPI0.1 CC1101 --scan-band trigger"
+    )
     ap.add_argument("--subg-cmd", help="command returning CC1101 scan_band JSON (e.g. remote SSH bridge)")
-    ap.add_argument("--subg-interval", type=float, default=0.0, help="continuously stream 433 MHz CC1101 sweeps every N seconds")
+    ap.add_argument(
+        "--subg-interval",
+        type=float,
+        default=0.0,
+        help="continuously stream 433 MHz CC1101 sweeps every N seconds",
+    )
     ap.add_argument("--sweep-cmd", help="command returning 2.4 GHz sweep JSON")
-    source.add_argument("--csi-cmd", help="streaming command emitting CSI_DATA CSV lines (e.g. remote SSH C6 bridge)")
+    source.add_argument(
+        "--csi-cmd", help="streaming command emitting CSI_DATA CSV lines (e.g. remote SSH C6 bridge)"
+    )
     args = ap.parse_args(argv)
     if args.csi_port and not (args.location and args.serial_sha256):
         ap.error("--csi-port requires --location and --serial-sha256")
@@ -933,20 +1025,35 @@ def main(argv=None):
 def _serve(ap, args, stack):
     bnd = session.load_bundle(args.bundle) if args.bundle else {}
     energy_base = json.loads(args.energy_json.read_text()) if args.energy_json else bnd.get("energy_base")
-    energy_act = json.loads(args.energy_active_json.read_text()) if args.energy_active_json else bnd.get("energy_active")
+    energy_act = (
+        json.loads(args.energy_active_json.read_text())
+        if args.energy_active_json
+        else bnd.get("energy_active")
+    )
     subg_scan = json.loads(args.subg_json.read_text()) if args.subg_json else bnd.get("subg_scan")
     actions = {}
     if args.subg_local:
         from . import weather
+
         actions["scan-subg"] = lambda: weather.scan_band(432.80, 434.80, 0.05, 30)
     elif args.subg_cmd:
         actions["scan-subg"] = lambda: _cmd_json_probe(args.subg_cmd, timeout=30)
     if args.sweep_cmd:
         actions["sweep-24g"] = lambda: _cmd_json_probe(args.sweep_cmd, timeout=90)
-    label = "c6-csi" if (args.csi_port or args.csi_cmd) else ("demo" if args.demo else ("replay" if args.replay_csi else "rx"))
-    state = ConsoleState(energy_base=energy_base, energy_active=energy_act, subg_scan=subg_scan,
-                         airsea=bnd.get("airsea"), marks=bnd.get("marks"),
-                         source_label=label, actions=actions)
+    label = (
+        "c6-csi"
+        if (args.csi_port or args.csi_cmd)
+        else ("demo" if args.demo else ("replay" if args.replay_csi else "rx"))
+    )
+    state = ConsoleState(
+        energy_base=energy_base,
+        energy_active=energy_act,
+        subg_scan=subg_scan,
+        airsea=bnd.get("airsea"),
+        marks=bnd.get("marks"),
+        source_label=label,
+        actions=actions,
+    )
     stop = threading.Event()
     server = start_server(state, args.host, args.port)
     stack.callback(server.server_close)
@@ -973,13 +1080,20 @@ def _serve(ap, args, stack):
                     state.actions.pop("channel", None)
                     state._log("ERR", "CSI", "USB DISCONNECTED", "FAIL")
                     state._notify_locked(force=True)
+
         workers.append(live_serial)
     elif args.csi_cmd:
         cmd = shlex.split(args.csi_cmd)
         if not cmd:
             ap.error("expected a command for --csi-cmd")
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, encoding="ascii", errors="replace")
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="ascii",
+            errors="replace",
+        )
 
         def csi_cmd_loop():
             for line in proc.stdout:
@@ -990,6 +1104,7 @@ def _serve(ap, args, stack):
                 with state.lock:
                     state._log("CSI", "STREAM", "COMMAND ENDED", "STOP")
                     state._notify_locked(force=True)
+
         workers.append(csi_cmd_loop)
     elif args.demo:
         workers.append(lambda: generate_demo_stream(state, stop))
@@ -1001,6 +1116,7 @@ def _serve(ap, args, stack):
                 _feed_line(state, line)
                 if stop.wait(0.03):
                     return
+
         workers.append(replay)
     if args.subg_interval:
         state.subg_live = True
@@ -1013,6 +1129,7 @@ def _serve(ap, args, stack):
                     # The previous sweep or a manual scan still owns the receiver.
                     pass
                 stop.wait(max(0.5, args.subg_interval))
+
         workers.append(subg_loop)
     for worker in workers:
         thread = threading.Thread(target=worker, daemon=True)

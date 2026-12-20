@@ -1,13 +1,13 @@
 """433 MHz outdoor weather sensors and CC1101 sub-GHz RX / band survey."""
 
 import argparse
-from collections import Counter
-from contextlib import closing, contextmanager
 import json
 import math
 import signal
 import statistics
 import time
+from collections import Counter
+from contextlib import closing, contextmanager
 
 
 def _rubicson_crc(word):
@@ -28,17 +28,25 @@ def _weather(word, include_rubicson=False):
     if humidity == _rubicson_crc(word):
         if not include_rubicson:
             return None
-        report = {'model': 'Rubicson-Temperature', 'id': sensor,
-                  'channel': (flags & 3) + 1, 'battery_ok': bool(flags & 8),
-                  'temperature_C': temp}
+        report = {
+            'model': 'Rubicson-Temperature',
+            'id': sensor,
+            'channel': (flags & 3) + 1,
+            'battery_ok': bool(flags & 8),
+            'temperature_C': temp,
+        }
         if flags & 4:
             report['test'] = True
         return report
     if humidity > 100:
         return None
-    report = {'model': 'Nexus-TH' if humidity else 'Nexus-T', 'id': sensor,
-              'channel': (flags & 3) + 1, 'battery_ok': bool(flags & 8),
-              'temperature_C': temp}
+    report = {
+        'model': 'Nexus-TH' if humidity else 'Nexus-T',
+        'id': sensor,
+        'channel': (flags & 3) + 1,
+        'battery_ok': bool(flags & 8),
+        'temperature_C': temp,
+    }
     if flags & 4:
         report['test'] = True
     if humidity:
@@ -91,12 +99,25 @@ def _rssi_dbm(raw):
 # 26 MHz crystal, 433.92 MHz, 162.5 kHz RX bandwidth, async OOK, no sync
 # detection (RSSI must keep updating). No GPIO, PATABLE or FIFO accesses.
 _RX = {
-    0x08: 0x30, 0x0A: 0, 0x0B: 0x06, 0x0C: 0,  # PKTCTRL0, channel, IF, offset
-    0x0D: 0x10, 0x0E: 0xB0, 0x0F: 0x71,  # FREQ2..0
-    0x10: 0x97, 0x11: 0x32, 0x12: 0x30,  # MDMCFG4..2: 3.8 kbaud
-    0x16: 0x07, 0x17: 0x0C, 0x18: 0x18,  # MCSM2..0: stay RX, autocal
-    0x1B: 0x04, 0x1C: 0, 0x1D: 0x91,  # AGCCTRL2..0, TI DN022
-    0x21: 0x56, 0x2C: 0x81, 0x2D: 0x35,  # FREND1, TEST2, TEST1
+    0x08: 0x30,
+    0x0A: 0,
+    0x0B: 0x06,
+    0x0C: 0,  # PKTCTRL0, channel, IF, offset
+    0x0D: 0x10,
+    0x0E: 0xB0,
+    0x0F: 0x71,  # FREQ2..0
+    0x10: 0x97,
+    0x11: 0x32,
+    0x12: 0x30,  # MDMCFG4..2: 3.8 kbaud
+    0x16: 0x07,
+    0x17: 0x0C,
+    0x18: 0x18,  # MCSM2..0: stay RX, autocal
+    0x1B: 0x04,
+    0x1C: 0,
+    0x1D: 0x91,  # AGCCTRL2..0, TI DN022
+    0x21: 0x56,
+    0x2C: 0x81,
+    0x2D: 0x35,  # FREND1, TEST2, TEST1
 }
 
 
@@ -147,6 +168,7 @@ def _rssi_summary(hist):
     if not total:
         return None
     items = sorted(hist.items())
+
     def pct(p):
         target = max(1, int(round(p * total)))
         seen = 0
@@ -155,6 +177,7 @@ def _rssi_summary(hist):
             if seen >= target:
                 return round(val, 1)
         return round(items[-1][0], 1)
+
     return {
         'min': round(items[0][0], 1),
         'median': pct(0.50),
@@ -219,8 +242,12 @@ def _measure_floor(read, duration_s, stopped):
 
 def scan_band(start_mhz=433.05, stop_mhz=434.79, step_mhz=0.05, dwell_ms=40, spi=None):
     """Receive-only CC1101 RSSI survey across a sub-GHz band."""
-    if (not 300.0 <= start_mhz < stop_mhz <= 928.0
-            or not math.isfinite(step_mhz) or step_mhz < 0.001 or not 5 <= dwell_ms <= 500):
+    if (
+        not 300.0 <= start_mhz < stop_mhz <= 928.0
+        or not math.isfinite(step_mhz)
+        or step_mhz < 0.001
+        or not 5 <= dwell_ms <= 500
+    ):
         raise ValueError('invalid band scan parameters')
     # Count whole intervals only. Rounding the ratio can tune past the requested stop.
     steps = math.floor((stop_mhz - start_mhz) / step_mhz + 1e-9) + 1
@@ -246,25 +273,33 @@ def scan_band(start_mhz=433.05, stop_mhz=434.79, step_mhz=0.05, dwell_ms=40, spi
         floor = round(statistics.median(medians), 1)
         peaks = sorted(rows, key=lambda r: (r['max'], r['p95']), reverse=True)[:5]
         return {
-            'start_mhz': start_mhz, 'stop_mhz': stop_mhz, 'step_mhz': step_mhz,
-            'dwell_ms': dwell_ms, 'band_median_dbm': floor,
-            'top_peaks': peaks, 'channels': rows,
+            'start_mhz': start_mhz,
+            'stop_mhz': stop_mhz,
+            'step_mhz': step_mhz,
+            'dwell_ms': dwell_ms,
+            'band_median_dbm': floor,
+            'top_peaks': peaks,
+            'channels': rows,
         }
 
     if spi is not None:
         return run_with_spi(spi)
 
     import fcntl
+
     import spidev
+
     with closing(spidev.SpiDev()) as dev:
         dev.open(0, 1)
         fcntl.flock(dev.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         return run_with_spi(dev)
 
 
-def listen(seconds, threshold=-85, auto_threshold=False, margin_db=12,
-           freq_mhz=433.92, include_rubicson=False):
+def listen(
+    seconds, threshold=-85, auto_threshold=False, margin_db=12, freq_mhz=433.92, include_rubicson=False
+):
     import fcntl
+
     import spidev
 
     if not 1 <= seconds <= 120 or not -110 <= threshold <= -35:
@@ -289,8 +324,15 @@ def listen(seconds, threshold=-85, auto_threshold=False, margin_db=12,
                     threshold = max(-110, min(-35, int(round(floor + margin_db))))
                     stats['ambient_floor_dbm'] = round(floor, 1)
                 stats['threshold_dbm'] = threshold
-                pairs = _sample_pairs(read, seconds, threshold, stats, lambda: stopped,
-                                      rssi_hist=rssi_hist, pulse_summary=pulse_summary)
+                pairs = _sample_pairs(
+                    read,
+                    seconds,
+                    threshold,
+                    stats,
+                    lambda: stopped,
+                    rssi_hist=rssi_hist,
+                    pulse_summary=pulse_summary,
+                )
                 stats['weather'] = list(decode_pairs(pairs, include_rubicson=include_rubicson))
         finally:
             for sig, previous in handlers.items():
@@ -315,15 +357,16 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--pulses', metavar='FILE', help='mark_us gap_us per line')
     source.add_argument('--listen', type=int, metavar='SECONDS', help='SPI0.1 RX for 1..120 seconds')
-    source.add_argument('--scan-band', action='store_true',
-                        help='survey 433.05..434.79 MHz RSSI on SPI0.1')
+    source.add_argument('--scan-band', action='store_true', help='survey 433.05..434.79 MHz RSSI on SPI0.1')
     parser.add_argument('--threshold-dbm', type=int, default=-85, help='RSSI gate (default -85)')
-    parser.add_argument('--auto-threshold', action='store_true',
-                        help='calibrate gate to 1 s noise floor + margin')
+    parser.add_argument(
+        '--auto-threshold', action='store_true', help='calibrate gate to 1 s noise floor + margin'
+    )
     parser.add_argument('--margin-db', type=int, default=12, help='auto-threshold margin above floor')
     parser.add_argument('--freq-mhz', type=float, default=433.92, help='center frequency in MHz')
-    parser.add_argument('--include-rubicson', action='store_true',
-                        help='also decode CRC-8 validated Rubicson/TE44 frames')
+    parser.add_argument(
+        '--include-rubicson', action='store_true', help='also decode CRC-8 validated Rubicson/TE44 frames'
+    )
     parser.add_argument('--start-mhz', type=float, default=433.05)
     parser.add_argument('--stop-mhz', type=float, default=434.79)
     parser.add_argument('--step-mhz', type=float, default=0.05)
@@ -332,16 +375,20 @@ def main():
     try:
         if args.pulses is not None:
             with open(args.pulses, encoding='ascii') as stream:
-                result = {'weather': list(decode_pairs(_file_pairs(stream),
-                                                       include_rubicson=args.include_rubicson))}
+                result = {
+                    'weather': list(decode_pairs(_file_pairs(stream), include_rubicson=args.include_rubicson))
+                }
         elif args.scan_band:
             result = scan_band(args.start_mhz, args.stop_mhz, args.step_mhz, args.dwell_ms)
         else:
-            result = listen(args.listen, args.threshold_dbm,
-                            auto_threshold=args.auto_threshold,
-                            margin_db=args.margin_db,
-                            freq_mhz=args.freq_mhz,
-                            include_rubicson=args.include_rubicson)
+            result = listen(
+                args.listen,
+                args.threshold_dbm,
+                auto_threshold=args.auto_threshold,
+                margin_db=args.margin_db,
+                freq_mhz=args.freq_mhz,
+                include_rubicson=args.include_rubicson,
+            )
     except (OSError, ValueError, RuntimeError, ImportError) as exc:
         parser.error(str(exc))
     print(json.dumps(result))

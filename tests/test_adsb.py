@@ -12,7 +12,7 @@ class ADSB(unittest.TestCase):
         for byte in adsb.LAB_FRAME[:-3]:
             crc ^= byte << 16
             for _ in range(8):
-                crc = ((crc << 1) ^ (0xfff409 if crc & 0x800000 else 0)) & 0xffffff
+                crc = ((crc << 1) ^ (0xFFF409 if crc & 0x800000 else 0)) & 0xFFFFFF
         self.assertEqual(adsb.LAB_FRAME[-3:], crc.to_bytes(3, "big"))
         self.assertEqual(adsb.inspect_frame(adsb.LAB_FRAME), {"df": 17, "type_code": 1, "crc": "ok"})
 
@@ -34,7 +34,7 @@ class ADSB(unittest.TestCase):
         valid = adsb.lab_iq()[11:-8]
         for index in (0, 1, 16):
             bad = valid[:]
-            bad[index] = 0 if bad[index] else 70+40j
+            bad[index] = 0 if bad[index] else 70 + 40j
             self.assertFalse(adsb.decode_iq(bad))
         bad_crc = valid[:]
         bad_crc[-2:] = reversed(bad_crc[-2:])

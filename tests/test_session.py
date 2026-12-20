@@ -1,8 +1,8 @@
 import json
 import tempfile
 import threading
-from pathlib import Path
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -13,10 +13,10 @@ from esp_sideband import console, session
 class SessionAndIngestTest(unittest.TestCase):
     def test_export_replays_reports_marks_and_counters(self):
         energy = {"channels": [{"channel": 11, "mhz": 2405, "elevated_pct": 3.0}]}
-        subg = {"channels": [{"mhz": 433.92, "max": -75, "median": -86}],
-                "band_median_dbm": -86}
-        st = console.ConsoleState(energy_base=energy, energy_active=energy, subg_scan=subg,
-                                  source_label="private-local-capture.csv")
+        subg = {"channels": [{"mhz": 433.92, "max": -75, "median": -86}], "band_median_dbm": -86}
+        st = console.ConsoleState(
+            energy_base=energy, energy_active=energy, subg_scan=subg, source_label="private-local-capture.csv"
+        )
         st.add_mark("walk-1")
         st.ingest_airsea({"mode": "adsb", "accepted": 2, "types": {"1": 2}})
         with console.start_server(st, port=0) as srv, tempfile.TemporaryDirectory() as tmp:
@@ -39,7 +39,9 @@ class SessionAndIngestTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "lab.json"
             for update in (
-                {"rx_only": False}, {"ssid": "example"}, {"energy_base": {"ssid": "example"}},
+                {"rx_only": False},
+                {"ssid": "example"},
+                {"energy_base": {"ssid": "example"}},
                 {"subg_scan": {"channels": [{"mhz": 433, "max": -80, "serial": "example"}]}},
                 {"airsea": {"aircraft": 1, "vessels": 0, "frames": 1, "icao": "example"}},
                 {"marks": [{"ms": 0, "label": "02:00:00:00:00:01"}]},
@@ -62,12 +64,16 @@ class SessionAndIngestTest(unittest.TestCase):
                     ("ingest/airsea", {"mode": "adsb", "accepted": 2, "types": {"1": 3}}),
                     ("ingest/airsea", {"mode": "ais", "accepted": 2, "types": {"1": "x"}}),
                     ("ingest/airsea", {"mode": "adsb", "accepted": 1, "types": {"id": 1}}),
-                    ("ingest/airsea", []), ("action", {"action": "channel", "channel": None}),
-                    ("mark", {"label": "02-00-00-00-00-01"}), ("mark", {"label": "x" * 5000}),
+                    ("ingest/airsea", []),
+                    ("action", {"action": "channel", "channel": None}),
+                    ("mark", {"label": "02-00-00-00-00-01"}),
+                    ("mark", {"label": "x" * 5000}),
                 ):
-                    req = Request(f"http://127.0.0.1:{srv.server_port}/api/{endpoint}",
-                                  data=json.dumps(body).encode(),
-                                  headers={"Content-Type": "application/json"})
+                    req = Request(
+                        f"http://127.0.0.1:{srv.server_port}/api/{endpoint}",
+                        data=json.dumps(body).encode(),
+                        headers={"Content-Type": "application/json"},
+                    )
                     with self.subTest(endpoint=endpoint), self.assertRaises(HTTPError) as ctx:
                         urlopen(req, timeout=3)
                     self.assertEqual(ctx.exception.code, 400)
@@ -98,9 +104,12 @@ class SessionAndIngestTest(unittest.TestCase):
                 {"mode": "adsb", "accepted": 12, "types": {"1": 4, "11": 8}},
                 {"mode": "ais", "accepted": 5, "types": {"1": 5}},
             ):
-                req = Request(f"http://127.0.0.1:{port}/api/ingest/airsea",
-                              data=json.dumps(body).encode(),
-                              headers={"Content-Type": "application/json"}, method="POST")
+                req = Request(
+                    f"http://127.0.0.1:{port}/api/ingest/airsea",
+                    data=json.dumps(body).encode(),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
                 res = json.loads(urlopen(req).read().decode())
                 self.assertEqual(res["ok"], True)
             snap = json.loads(urlopen(f"http://127.0.0.1:{port}/api/state").read().decode())

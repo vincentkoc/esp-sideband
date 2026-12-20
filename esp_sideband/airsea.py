@@ -5,19 +5,30 @@ import json
 import re
 import sys
 import time
-from urllib.request import Request, urlopen
 from collections import Counter
 from functools import reduce
 from operator import xor
+from urllib.request import Request, urlopen
 
 from .adsb import inspect_frame
-
 
 AVR = re.compile(rb'(?:\*|@[0-9a-fA-F]{12})([0-9a-fA-F]{28});')
 AIVDM = re.compile(rb'!(AIVDM,1,1,[0-9]?,[AB],([0-W`-w]+),([0-5]))\*([0-9a-fA-F]{2})')
 # Fixed-size AIS messages (ITU-R M.1371), excluding six-bit armoring fill.
-AIS_BITS = {1: 168, 2: 168, 3: 168, 4: 168, 9: 168, 10: 72, 11: 168,
-            18: 168, 19: 312, 22: 168, 23: 160, 27: 96}
+AIS_BITS = {
+    1: 168,
+    2: 168,
+    3: 168,
+    4: 168,
+    9: 168,
+    10: 72,
+    11: 168,
+    18: 168,
+    19: 312,
+    22: 168,
+    23: 160,
+    27: 96,
+}
 
 
 def avr_type(line):
@@ -97,8 +108,7 @@ def summarize(stream, mode, limit=None, push=None):
                 next_push = time.monotonic() + 1
     flush()
     accepted = sum(types.values())
-    return {'mode': mode, 'accepted': accepted, 'rejected': records - accepted,
-            'types': dict(types)}
+    return {'mode': mode, 'accepted': accepted, 'rejected': records - accepted, 'types': dict(types)}
 
 
 def main():
@@ -111,8 +121,12 @@ def main():
         parser.error('--limit must be positive')
 
     def push(batch):
-        req = Request(args.push.rstrip('/') + '/api/ingest/airsea', data=json.dumps(batch).encode(),
-                      headers={'Content-Type': 'application/json'}, method='POST')
+        req = Request(
+            args.push.rstrip('/') + '/api/ingest/airsea',
+            data=json.dumps(batch).encode(),
+            headers={'Content-Type': 'application/json'},
+            method='POST',
+        )
         with urlopen(req, timeout=5):
             pass
 

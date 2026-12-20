@@ -1,5 +1,5 @@
-from collections import Counter
 import unittest
+from collections import Counter
 from unittest.mock import patch
 
 from esp_sideband import weather
@@ -16,6 +16,7 @@ def decode(pairs, include_rubicson=False):
 class Weather(unittest.TestCase):
     def test_digoo_capture(self):
         # First three measured rows from rtl_433_tests Nexus/03/g027 (16 us bins).
+        # fmt: off
         durations = [
             480,1952,480,1952,480,944,496,944,480,1952,480,960,480,960,480,1952,480,1936,
             496,944,480,1952,480,960,480,960,480,960,480,944,496,1936,496,944,480,960,
@@ -30,24 +31,55 @@ class Weather(unittest.TestCase):
             496,1936,480,960,480,960,480,1952,480,1936,496,944,496,1936,480,1952,480,1952,
             480,1952,480,944,496,944,480,960,480,1952,480,1952,480,1952,480,1936,496,960,480,3904,
         ]
-        self.assertEqual(decode(zip(durations[::2], durations[1::2])), [
-            {'model': 'Nexus-TH', 'id': 201, 'channel': 3, 'battery_ok': True,
-             'temperature_C': 29.4, 'humidity': 30}])
+        # fmt: on
+        self.assertEqual(
+            decode(zip(durations[::2], durations[1::2])),
+            [
+                {
+                    'model': 'Nexus-TH',
+                    'id': 201,
+                    'channel': 3,
+                    'battery_ok': True,
+                    'temperature_C': 29.4,
+                    'humidity': 30,
+                }
+            ],
+        )
 
     def test_temperature_only_and_signed(self):
-        self.assertEqual(decode(row(0xB780F9F00, '0') * 12), [
-            {'model': 'Nexus-T', 'id': 183, 'channel': 1, 'battery_ok': True,
-             'temperature_C': 24.9}])
-        self.assertEqual(decode(row(0x424F85F00) * 3), [
-            {'model': 'Nexus-T', 'id': 66, 'channel': 1, 'battery_ok': False,
-             'temperature_C': -12.3, 'test': True}])
+        self.assertEqual(
+            decode(row(0xB780F9F00, '0') * 12),
+            [{'model': 'Nexus-T', 'id': 183, 'channel': 1, 'battery_ok': True, 'temperature_C': 24.9}],
+        )
+        self.assertEqual(
+            decode(row(0x424F85F00) * 3),
+            [
+                {
+                    'model': 'Nexus-T',
+                    'id': 66,
+                    'channel': 1,
+                    'battery_ok': False,
+                    'temperature_C': -12.3,
+                    'test': True,
+                }
+            ],
+        )
 
     def test_rubicson_opt_in(self):
         # 0xB780F9F25 has valid Rubicson CRC-8 = 0x25.
         self.assertFalse(decode(row(0xB780F9F25) * 3))
-        self.assertEqual(decode(row(0xB780F9F25) * 3, include_rubicson=True), [
-            {'model': 'Rubicson-Temperature', 'id': 183, 'channel': 1,
-             'battery_ok': True, 'temperature_C': 24.9}])
+        self.assertEqual(
+            decode(row(0xB780F9F25) * 3, include_rubicson=True),
+            [
+                {
+                    'model': 'Rubicson-Temperature',
+                    'id': 183,
+                    'channel': 1,
+                    'battery_ok': True,
+                    'temperature_C': 24.9,
+                }
+            ],
+        )
 
     def test_burst_scope(self):
         a, b = row(0xB510BEF47), row(0xB780F9F00)
@@ -59,20 +91,27 @@ class Weather(unittest.TestCase):
         word = 0xB780F9F00
         for bad in (0xB780F9E00, 0xB7B0F9F00, 0xB780F9F65, 0xB780F9F25):
             self.assertFalse(decode(row(bad) * 3))  # marker, channel, humidity, Rubicson
-        for invalid in (row(word, '1'), row(word, '00'), row(word)[1:],
-                        [(50, 2000)] + row(word)[1:], [(500, 1450)] + row(word)[1:]):
+        for invalid in (
+            row(word, '1'),
+            row(word, '00'),
+            row(word)[1:],
+            [(50, 2000)] + row(word)[1:],
+            [(500, 1450)] + row(word)[1:],
+        ):
             self.assertFalse(decode(invalid * 3))
 
     def test_rssi_to_weather(self):
-        samples = [v for mark, gap in row(0xB780F9F00) * 3
-                   for v in [8] * (mark // 100) + [204] * (gap // 100)] + [204] * 15
+        samples = [
+            v for mark, gap in row(0xB780F9F00) * 3 for v in [8] * (mark // 100) + [204] * (gap // 100)
+        ] + [204] * 15
         clock = iter(range(0, 1000000000, 100000))
         stats = {'samples': 0, 'marks': 0}
         hist = Counter()
         ps = {}
         with patch.object(weather.time, 'monotonic_ns', side_effect=clock):
-            pairs = weather._sample_pairs(samples.pop, 1, -85, stats, lambda: not samples,
-                                          rssi_hist=hist, pulse_summary=ps)
+            pairs = weather._sample_pairs(
+                samples.pop, 1, -85, stats, lambda: not samples, rssi_hist=hist, pulse_summary=ps
+            )
             samples.reverse()
             self.assertEqual(decode(pairs)[0]['temperature_C'], 24.9)
         summary = weather._rssi_summary(hist)
@@ -106,8 +145,10 @@ class FakeSPI:
 
 class Radio(unittest.TestCase):
     def test_scan_never_rounds_up_past_stop(self):
-        with patch.object(weather.time, "monotonic_ns", side_effect=range(0, 10**10, 10**7)), \
-                patch.object(weather.time, "sleep", return_value=None):
+        with (
+            patch.object(weather.time, "monotonic_ns", side_effect=range(0, 10**10, 10**7)),
+            patch.object(weather.time, "sleep", return_value=None),
+        ):
             report = weather.scan_band(433.05, 434.79, 0.05, dwell_ms=20, spi=FakeSPI())
         self.assertEqual(report["channels"][-1]["mhz"], 434.75)
         for step in (float("inf"), float("nan"), 0, 0.0001):
@@ -132,10 +173,15 @@ class Radio(unittest.TestCase):
         target = weather._freq_regs(433.90)
         spi = FakeSPI(rssi_fn=lambda r: 20 if (r.get(13), r.get(14), r.get(15)) == target else 200)
         t = [0]
+
         def fake_ns():
             t[0] += 5_000_000
             return t[0]
-        with patch.object(weather.time, 'monotonic_ns', side_effect=fake_ns),              patch.object(weather.time, 'sleep', return_value=None):
+
+        with (
+            patch.object(weather.time, 'monotonic_ns', side_effect=fake_ns),
+            patch.object(weather.time, 'sleep', return_value=None),
+        ):
             res = weather.scan_band(433.80, 434.00, 0.05, dwell_ms=20, spi=spi)
         self.assertEqual(len(res['channels']), 5)
         self.assertEqual(res['top_peaks'][0]['mhz'], 433.9)

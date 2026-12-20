@@ -1,13 +1,14 @@
 """Read Espressif csi_recv_router / passive C6 CSV from stdin; emit no network identifiers."""
+
 import argparse
-from collections import Counter, deque
 import csv
 import json
 import math
-from pathlib import Path
 import re
 import statistics
 import sys
+from collections import Counter, deque
+from pathlib import Path
 
 
 def parse(line):
@@ -28,11 +29,16 @@ def parse(line):
         data = json.loads(row[14])
     except RecursionError as exc:
         raise ValueError('invalid CSI payload') from exc
-    if (not isinstance(data, list) or not 64 <= size <= 2048 or size % 2 or len(data) != size
-            or any(type(x) is not int or not -32768 <= x <= 32767 for x in data)):
+    if (
+        not isinstance(data, list)
+        or not 64 <= size <= 2048
+        or size % 2
+        or len(data) != size
+        or any(type(x) is not int or not -32768 <= x <= 32767 for x in data)
+    ):
         raise ValueError('invalid CSI payload')
     # Always discard the first four bytes so invalid first words do not change shape.
-    amps = [math.hypot(data[i], data[i+1]) for i in range(4, size, 2)]
+    amps = [math.hypot(data[i], data[i + 1]) for i in range(4, size, 2)]
     norm = math.hypot(*amps)
     if not norm:
         raise ValueError('empty CSI vector')
@@ -41,6 +47,7 @@ def parse(line):
 
 class LinkFilter:
     """Select the highest-rate stable CSI link from a promiscuous stream without exposing MACs."""
+
     def __init__(self, lock_packets=40):
         if lock_packets < 5:
             raise ValueError('lock_packets must be >= 5')
@@ -69,6 +76,7 @@ class LinkFilter:
 
 class Detector:
     """Compare normalized subcarrier shapes ~0.2 s apart on one stable link."""
+
     def __init__(self):
         self.link = None
         self.last = None
@@ -121,7 +129,7 @@ class Detector:
             if self.clock - self.start < 10_000_000 or len(self.baseline) < 50:
                 return None
             center = statistics.median(self.baseline)
-            mad = statistics.median(abs(x-center) for x in self.baseline)
+            mad = statistics.median(abs(x - center) for x in self.baseline)
             self.limit = center + max(0.04, 8 * mad)
             self.calibrated_ms = self.clock // 1000
             self.baseline.clear()
@@ -134,10 +142,15 @@ class Detector:
             self.events += 1
             self.active = True
             self.event_times_ms.append(self.clock // 1000)
-        elif self.clock >= self.hold_until and score < self.limit * .8:
+        elif self.clock >= self.hold_until and score < self.limit * 0.8:
             self.active = False
-        result = dict(ms=self.clock // 1000, score=round(score, 4), threshold=round(self.limit, 4),
-                      motion=self.active, events=self.events)
+        result = dict(
+            ms=self.clock // 1000,
+            score=round(score, 4),
+            threshold=round(self.limit, 4),
+            motion=self.active,
+            events=self.events,
+        )
         if len(self.trace) < 20000:
             self.trace.append((result['ms'], result['score'], result['motion']))
         return result
@@ -169,6 +182,7 @@ def plot_trace(detector, output, title=None):
     if not detector.trace or detector.limit is None:
         raise ValueError('no calibrated CSI trace to plot')
     import matplotlib
+
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
@@ -179,13 +193,21 @@ def plot_trace(detector, output, title=None):
 
     fig, ax = plt.subplots(figsize=(9.5, 4.0), dpi=130)
     ax.plot(ts, sc, '-', color='#1d4ed8', linewidth=1.3, label='CSI shape distance (median-5)')
-    ax.axhline(detector.limit, color='#dc2626', linestyle='--', linewidth=1.4,
-               label=f'Adaptive threshold ({detector.limit:.4f})')
+    ax.axhline(
+        detector.limit,
+        color='#dc2626',
+        linestyle='--',
+        linewidth=1.4,
+        label=f'Adaptive threshold ({detector.limit:.4f})',
+    )
     for et in ev_t:
         ax.axvline(et, color='#f97316', alpha=0.55, linewidth=1.2)
     ax.set_xlabel('Elapsed time since calibration (s)')
     ax.set_ylabel('Normalized CSI distance')
-    ax.set_title(title or f'ESP-Sideband Wi-Fi CSI Motion Monitor ({detector.events} events · {detector.packets} packets)')
+    ax.set_title(
+        title
+        or f'ESP-Sideband Wi-Fi CSI Motion Monitor ({detector.events} events · {detector.packets} packets)'
+    )
     ax.grid(True, linestyle='--', alpha=0.35)
     ax.legend(loc='upper right', fontsize=8.5)
     fig.tight_layout()
@@ -198,7 +220,8 @@ def graph(result):
     length = round(12 * result['score'] / result['threshold'])
     state = 'movement' if result['motion'] else 'quiet'
     return f"{state:8} {result['events']:3} " + ''.join(
-        '|' if x == 12 else '#' if x < length else '.' for x in range(24))
+        '|' if x == 12 else '#' if x < length else '.' for x in range(24)
+    )
 
 
 def main():
@@ -206,10 +229,14 @@ def main():
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument('--graph', action='store_true', help='terminal bars instead of JSONL')
     mode.add_argument('--summary', action='store_true', help='emit one field-trial JSON summary at EOF')
-    ap.add_argument('--auto-lock', action='store_true',
-                    help='lock onto highest-rate CSI link in promiscuous multi-device streams')
-    ap.add_argument('--lock-packets', type=int, default=40,
-                    help='packets to observe before locking link (default 40)')
+    ap.add_argument(
+        '--auto-lock',
+        action='store_true',
+        help='lock onto highest-rate CSI link in promiscuous multi-device streams',
+    )
+    ap.add_argument(
+        '--lock-packets', type=int, default=40, help='packets to observe before locking link (default 40)'
+    )
     ap.add_argument('--plot', type=Path, help='write motion score timeline PNG to this new path')
     ap.add_argument('--title', help='optional chart title')
     args = ap.parse_args()

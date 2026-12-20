@@ -19,7 +19,7 @@ def decode(payload, count=None):
         raise ValueError("invalid CAP20 sample count or byte length")
     samples = []
     for start in range(0, len(payload), 5):
-        pair = int.from_bytes(payload[start:start + 5], "little")
+        pair = int.from_bytes(payload[start : start + 5], "little")
         for shift in (0, 20):
             if len(samples) == count:
                 break
@@ -36,8 +36,7 @@ def encode(samples):
     bits = pending = 0
     for sample in samples:
         i, neg_q = int(sample.real), -int(sample.imag)
-        if (i != sample.real or neg_q != -sample.imag
-                or not -512 <= i <= 511 or not -512 <= neg_q <= 511):
+        if i != sample.real or neg_q != -sample.imag or not -512 <= i <= 511 or not -512 <= neg_q <= 511:
             raise ValueError("CAP20 needs integer I and inverted Q in [-512, 511]")
         pending |= ((i & 1023) | ((neg_q & 1023) << 10)) << bits
         bits += 20

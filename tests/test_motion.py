@@ -1,20 +1,22 @@
 import tempfile
 import unittest
 from pathlib import Path
+
 import numpy as np
+
 from esp_sideband import cap20, motion, wifi_csi
 
 
 def packet(index, shift=0, gain=1, mac='02:00:00:00:00:01'):
-    iq = [index % 127, 3, 0, 0] + [gain*8, 0, 0, gain*(8+shift)] * 31
-    return f'CSI_DATA,{index},{mac},-45,1,-91,0,0,6,{(2**32-20000+index*10000)%2**32},96,1,128,1,"{iq}"\n'
+    iq = [index % 127, 3, 0, 0] + [gain * 8, 0, 0, gain * (8 + shift)] * 31
+    return f'CSI_DATA,{index},{mac},-45,1,-91,0,0,6,{(2**32 - 20000 + index * 10000) % 2**32},96,1,128,1,"{iq}"\n'
 
 
 class MotionTest(unittest.TestCase):
     def test_synthetic_walks(self):
         d = motion.Detector()
         for i in range(3300):
-            r = d.feed(*motion.parse(packet(i, 8 if i >= 1300 and i%100 < 10 else 0, 1+i%3)))
+            r = d.feed(*motion.parse(packet(i, 8 if i >= 1300 and i % 100 < 10 else 0, 1 + i % 3)))
             if i == 1200:
                 self.assertEqual(r['events'], 0)
         self.assertEqual(r['events'], 20)

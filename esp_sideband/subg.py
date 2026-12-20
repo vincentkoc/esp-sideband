@@ -1,11 +1,11 @@
 """Sub-GHz CC1101 spectrum analysis, carrier classification, and multi-protocol OOK decoding."""
 
 import argparse
+import json
+import time
 from collections import Counter
 from contextlib import closing
-import json
 from pathlib import Path
-import time
 
 from . import weather
 
@@ -133,7 +133,12 @@ def classify_carrier(freq_mhz, seconds=3.0, bw_reg=0xF7, spi=None):
                 hist[dbm] += 1
                 if len(vals) < 4096:
                     vals.append(dbm)
-        summary = weather._rssi_summary(hist) or {'min': -128.0, 'median': -128.0, 'p95': -128.0, 'max': -128.0}
+        summary = weather._rssi_summary(hist) or {
+            'min': -128.0,
+            'median': -128.0,
+            'p95': -128.0,
+            'max': -128.0,
+        }
         p25 = _hist_percentile(hist, 0.25)
         p75 = _hist_percentile(hist, 0.75)
         iqr = round(p75 - p25, 1)
@@ -167,7 +172,9 @@ def classify_carrier(freq_mhz, seconds=3.0, bw_reg=0xF7, spi=None):
         return run_with_spi(spi)
 
     import fcntl
+
     import spidev
+
     with closing(spidev.SpiDev()) as dev:
         dev.open(0, 1)
         fcntl.flock(dev.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -187,6 +194,7 @@ def plot_band(report, output, title=None):
     if out.exists():
         raise FileExistsError(f'output already exists: {out}')
     import matplotlib
+
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
@@ -200,13 +208,20 @@ def plot_band(report, output, title=None):
     ax.plot(freqs, med, '-', color='#475569', linewidth=1.4, label='Median RSSI')
     ax.plot(freqs, p95, '--', color='#2563eb', linewidth=1.4, label='P95 RSSI')
     ax.plot(freqs, mx, 'o-', color='#dc2626', markersize=3.0, linewidth=1.6, label='Peak RSSI')
-    ax.axhline(report['band_median_dbm'], color='#94a3b8', linestyle=':', linewidth=1.1,
-               label=f"Band floor ({report['band_median_dbm']:.1f} dBm)")
+    ax.axhline(
+        report['band_median_dbm'],
+        color='#94a3b8',
+        linestyle=':',
+        linewidth=1.1,
+        label=f"Band floor ({report['band_median_dbm']:.1f} dBm)",
+    )
     if report['start_mhz'] <= 433.92 <= report['stop_mhz']:
         ax.axvline(433.92, color='#16a34a', linestyle='--', linewidth=1.2, alpha=0.8, label='433.92 MHz ISM')
     ax.set_xlabel('Frequency (MHz)')
     ax.set_ylabel('CC1101 RSSI (dBm)')
-    ax.set_title(title or f"ESP-Sideband Sub-GHz Band Survey ({report['start_mhz']}–{report['stop_mhz']} MHz · CC1101)")
+    ax.set_title(
+        title or f"ESP-Sideband Sub-GHz Band Survey ({report['start_mhz']}–{report['stop_mhz']} MHz · CC1101)"
+    )
     ax.grid(True, linestyle='--', alpha=0.35)
     ax.legend(loc='upper right', fontsize=8.5)
     fig.tight_layout()
@@ -219,7 +234,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument('--pulses', type=Path, help='decode mark_us gap_us pulse file across all OOK protocols')
-    mode.add_argument('--classify', type=float, metavar='MHZ', help='classify carrier vs OOK at one MHz on SPI0.1')
+    mode.add_argument(
+        '--classify', type=float, metavar='MHZ', help='classify carrier vs OOK at one MHz on SPI0.1'
+    )
     mode.add_argument('--scan', action='store_true', help='run CC1101 band survey on SPI0.1')
     mode.add_argument('--plot-json', type=Path, help='render saved band survey JSON to PNG')
     ap.add_argument('--seconds', type=float, default=3.0)

@@ -7,15 +7,16 @@ from pathlib import Path
 
 SCHEMA = "esp-sideband.bundle.v1"
 MAC_RE = re.compile(r"(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}")
-ENERGY_ROW = {"channel", "mhz", "windows", "clipped", "clipped_pct",
-              "p10_dbfs", "p95_dbfs", "elevated_pct"}
+ENERGY_ROW = {"channel", "mhz", "windows", "clipped", "clipped_pct", "p10_dbfs", "p95_dbfs", "elevated_pct"}
 SUBG_ROW = {"mhz", "samples", "min", "median", "p95", "max"}
 
 
 def _numbers(row, allowed, required=()):
-    if (not isinstance(row, dict) or not set(required) <= row.keys() <= allowed
-            or any(type(v) is not int and (type(v) is not float or not math.isfinite(v))
-                   for v in row.values())):
+    if (
+        not isinstance(row, dict)
+        or not set(required) <= row.keys() <= allowed
+        or any(type(v) is not int and (type(v) is not float or not math.isfinite(v)) for v in row.values())
+    ):
         raise ValueError("invalid or unexpected measurement fields")
 
 
@@ -42,17 +43,27 @@ def validate_scan(report, *, subg=False):
             _numbers(probe, {"gain_index", "clipped"})
         for row in rows:
             if not isinstance(row, dict) or row.get("wifi", "") not in (
-                "", "WiFi 1", "WiFi 6", "WiFi 11", "gap", "edge"
+                "",
+                "WiFi 1",
+                "WiFi 6",
+                "WiFi 11",
+                "gap",
+                "edge",
             ):
                 raise ValueError("expected Wi-Fi overlap category")
-            _numbers({k: v for k, v in row.items() if k != "wifi"}, ENERGY_ROW,
-                     {"channel", "mhz", "elevated_pct"})
+            _numbers(
+                {k: v for k, v in row.items() if k != "wifi"}, ENERGY_ROW, {"channel", "mhz", "elevated_pct"}
+            )
         _numbers(fields, {"margin_db", "window_us", "gain_index", "rounds", "sample_rate"})
 
 
 def validate_label(label):
-    if (not isinstance(label, str) or not 1 <= len(label) <= 32
-            or not label.isprintable() or MAC_RE.search(label)):
+    if (
+        not isinstance(label, str)
+        or not 1 <= len(label) <= 32
+        or not label.isprintable()
+        or MAC_RE.search(label)
+    ):
         raise ValueError("use a short, printable mark without a MAC address")
 
 
@@ -62,9 +73,12 @@ def _validate_airsea(report):
     fields = report.copy()
     targets = fields.pop("targets", [])
     counters = {"aircraft", "vessels", "frames"}
-    if (fields.keys() != counters or any(type(n) is not int or n < 0 for n in fields.values())
-            or fields["frames"] != fields["aircraft"] + fields["vessels"]
-            or not isinstance(targets, list)):
+    if (
+        fields.keys() != counters
+        or any(type(n) is not int or n < 0 for n in fields.values())
+        or fields["frames"] != fields["aircraft"] + fields["vessels"]
+        or not isinstance(targets, list)
+    ):
         raise ValueError("invalid air/sea counters")
     for item in targets:
         if not isinstance(item, dict):
@@ -73,9 +87,13 @@ def _validate_airsea(report):
         kind = fields.pop("kind", None)
         label = fields.pop("label", None)
         detail = fields.pop("detail", None)
-        if (kind not in ("air", "sea") or not isinstance(label, str)
-                or not re.fullmatch(r"TC[0-9]{1,2}" if kind == "air" else r"AIS-[0-9]{1,2}", label)
-                or not isinstance(detail, str) or not re.fullmatch(r"[0-9]+ frames", detail)):
+        if (
+            kind not in ("air", "sea")
+            or not isinstance(label, str)
+            or not re.fullmatch(r"TC[0-9]{1,2}" if kind == "air" else r"AIS-[0-9]{1,2}", label)
+            or not isinstance(detail, str)
+            or not re.fullmatch(r"[0-9]+ frames", detail)
+        ):
             raise ValueError("expected aggregate message type and count")
         _numbers(fields, {"bearing_deg", "range_norm"})
 
@@ -117,8 +135,11 @@ def save_bundle(path, **kwargs):
 
 def load_bundle(path):
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if (not isinstance(data, dict) or data.pop("schema", None) != SCHEMA
-            or data.pop("rx_only", None) is not True
-            or data.keys() - {"energy_base", "energy_active", "subg_scan", "airsea", "marks"}):
+    if (
+        not isinstance(data, dict)
+        or data.pop("schema", None) != SCHEMA
+        or data.pop("rx_only", None) is not True
+        or data.keys() - {"energy_base", "energy_active", "subg_scan", "airsea", "marks"}
+    ):
         raise ValueError("unsupported esp-sideband bundle schema")
     return build_bundle(**data)
