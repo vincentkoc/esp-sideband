@@ -62,6 +62,7 @@ Choose the measurement first. The Python tools handle analysis and plotting. Eac
 | Compare energy at 16 centers across 2.4 GHz | XIAO ESP32-C6 running the separate ESP-SDR burst image | [Sweep, compare and plot](https://github.com/vincentkoc/esp-sideband/blob/main/docs/field.md) |
 | Measure changes in a Wi-Fi link | XIAO ESP32-C6 running the passive CSI image | [Build and stream CSI](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md) |
 | Survey 433 MHz or read weather sensors | Linux handheld with a CC1101 on SPI0.1 | [Band scans and pulse replay](https://github.com/vincentkoc/esp-sideband/blob/main/docs/weather.md) |
+| Replay terrestrial 5G NR synchronization and broadcast signals | Offline FSB1 recording and external Observatory decoders | [Try the synthetic 5G sample](https://github.com/vincentkoc/esp-sideband/blob/main/docs/nr.md) |
 | Count ADS-B and AIS messages | Text from an external decoder such as dump1090 or rtl_ais | [Air and sea feeds](https://github.com/vincentkoc/esp-sideband/blob/main/docs/airsea.md) |
 | Check for a fixed 915 MHz lab packet | XIAO nRF52840 Sense with an external SX1262 | [Nordic firmware](#nordic-firmware) |
 

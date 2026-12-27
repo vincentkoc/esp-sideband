@@ -1,0 +1,58 @@
+# Replay a terrestrial 5G NR recording
+
+`esp-sideband nr-replay` reads a local FSB1 recording. It does not tune a radio,
+open a serial port, transmit, or download anything. This is a host-side replay,
+not a change to the Wi-Fi CSI or Nordic firmware. No radio is needed for the example.
+
+## Prepare the external decoders once
+
+Activate the Python environment used to install ESP-Sideband. In a separate
+working directory, build [Keven Crick's Observatory](https://github.com/Keven-Crick/esp32-space-observatory/tree/bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba/decoders)
+with Git, Make and GCC. On macOS set `CC` to the versioned Homebrew GCC executable
+(e.g. `export CC=gcc-15`), not Apple's `gcc` alias. NumPy is already an ESP-Sideband
+dependency. The GPL-3.0-only NR decoders and synthetic recording stay in that
+checkout; ESP-Sideband does not package them. Use a trusted build: the CLI verifies
+Git HEAD for compatibility, not local changes or the compiled binaries.
+
+```sh
+git clone https://github.com/Keven-Crick/esp32-space-observatory.git observatory
+OBS="$PWD/observatory"
+git -C "$OBS" checkout --detach bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba
+make -C "$OBS/decoders" CC="${CC:-gcc}" nr_sync nr/polar_scl.so
+```
+
+## Run the synthetic example
+
+```sh
+esp-sideband nr-replay "$OBS/samples/nr_2140.bin" --observatory "$OBS" \
+  --scs-khz 15 --ppm 2.5 --broadcast
+```
+
+Expected summary:
+
+```json
+{"mode":"nr","snapshots":40,"scs_khz":15,"pss_only":0,"sss":1,"broadcast":{"attempted":1,"mib":1,"sib1":1}}
+```
+
+- `pss_only` counts primary synchronization candidates without a resolved physical
+  cell ID. `sss` counts candidates resolved by secondary synchronization. Neither
+  proves the identity of a network or counts unique towers.
+- Without `--broadcast`, only `nr_sync` runs and `broadcast` is `null`. With it,
+  the public broadcast decoder gets the resolved candidates grouped by carrier.
+  `attempted` excludes blocks outside the sampled bandwidth. `mib` and `sib1`
+  count candidates with a decoded Master Information Block or System Information
+  Block 1, respectively, not the number of repeated blocks. A zero can reflect
+  insufficient timing or bandwidth. No detections is a valid result; bad input
+  or a decoder failure exits with status 2.
+- To see the result in the console, redirect the JSON to a fresh file with
+  `> nr-summary.json` and run `esp-sideband serve --nr-json nr-summary.json`.
+  Open <http://127.0.0.1:8765/>. Look for **5G NR · REPLAY** in the event feed.
+  This is a startup event, not a live band or a session-bundle field.
+
+For other authorized recordings, use 20–600 CRC-valid FSB1 snapshots at one LO,
+16 MS/s, 16,380 packed 4+4-bit samples each. The LO is read from the frames.
+Choose `--scs-khz 15` (default) or `30` for the upstream search raster and supply
+your receiver's clock correction in `--ppm` (default 0). CAP20 and CSI files are
+not FSB1. Raw recordings and decoder results may identify the location or network;
+keep them private. Only counts and spacing reach the summary, not frequencies,
+cell IDs, network identifiers, payloads or capture timestamps.

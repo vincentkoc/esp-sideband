@@ -1,0 +1,168 @@
+"""Offline 5G NR replay via an explicitly selected external Observatory build."""
+
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import zlib
+from collections import defaultdict
+
+REVISION = 'bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba'
+RECORD = struct.Struct('<cI')
+# Host timestamp, FSB1 magic, timing metadata, samples, LO, rate, format, gain/DC/clip, bytes.
+FRAME = struct.Struct('<8x4s28xHHBB10xI')
+
+
+def capture_info(path):
+    """Reject incomplete or mixed captures rather than decoding just a valid prefix."""
+    lo = None
+    count = 0
+    if not path.is_file():
+        raise ValueError('expected a local FSB1 recording')
+    with path.open('rb') as stream:
+        while record := stream.read(RECORD.size):
+            if len(record) != RECORD.size:
+                raise ValueError('truncated record header')
+            tag, length = RECORD.unpack(record)
+            if length > 131072:
+                raise ValueError('oversized record')
+            payload = stream.read(length)
+            if len(payload) != length:
+                raise ValueError('truncated record')
+            if tag != b'F':
+                continue
+            if length != FRAME.size + 16380 + 4:
+                raise ValueError('unexpected FSB1 frame length')
+            if zlib.crc32(payload[8:-4]) != int.from_bytes(payload[-4:], 'little'):
+                raise ValueError('FSB1 checksum mismatch')
+            magic, samples, mhz, rate, fmt, size = FRAME.unpack_from(payload)
+            if (magic, samples, rate, fmt, size) != (b'FSB1', 16380, 6, 4, 16380):
+                raise ValueError('expected 16 MS/s, 4-bit FSB1 snapshots')
+            if not mhz or lo not in (None, mhz):
+                raise ValueError('expected a single nonzero LO')
+            lo = mhz
+            count += 1
+    if not 20 <= count <= 600:
+        raise ValueError('nr_sync requires 20–600 FSB1 snapshots per replay')
+    return lo, count
+
+
+def _run(command, stage):
+    # Do not forward decoder diagnostics, which can contain capture data and paths.
+    env = os.environ.copy()
+    for key in ('NR_CTL', 'NR_SHUFFLE'):
+        env.pop(key, None)
+    try:
+        return subprocess.run(command, check=True, capture_output=True, timeout=120, env=env).stdout
+    except subprocess.TimeoutExpired:
+        raise ValueError(f'{stage} timed out') from None
+    except (OSError, subprocess.CalledProcessError):
+        raise ValueError(f'{stage} failed; check the external checkout and build (docs/nr.md)') from None
+
+
+def _cells(command, mode, lo, count, scs):
+    data = json.loads(_run(command, mode))
+    if not isinstance(data, dict) or (
+        data.get('mode'),
+        data.get('lo_mhz'),
+        data.get('snapshots'),
+        data.get('scs_khz'),
+    ) != (mode, lo, count, scs):
+        raise ValueError('unexpected NR decoder metadata')
+    rows = data.get('cells')
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError('invalid NR decoder cells')
+    return rows
+
+
+def replay(path, observatory, scs, ppm, broadcast=False):
+    if scs not in (15, 30) or not math.isfinite(ppm) or abs(ppm) > 1000:
+        raise ValueError('expected 15 or 30 kHz spacing and a finite correction within ±1000 ppm')
+    lo, count = capture_info(path)
+    root = observatory.resolve()
+    if (
+        not (root / '.git').exists()
+        or _run(['git', '-C', root, 'rev-parse', 'HEAD'], 'git').strip() != REVISION.encode()
+    ):
+        raise ValueError(f'expected an Observatory checkout at {REVISION}')
+    decoders = root / 'decoders'
+    capture = path.resolve()
+    sync = [decoders / 'nr_sync', capture, str(lo), str(ppm), str(scs)]
+    rows = _cells(sync, 'nr', lo, count, scs)
+    groups = defaultdict(list)
+    pss_only = 0
+    for row in rows:
+        pci, fc = row.get('pci'), row.get('fc_mhz')
+        if row.get('tier') == 'PSS' and pci is None:
+            pss_only += 1
+            continue
+        if row.get('tier') != 'SSS' or type(pci) is not int or not 0 <= pci <= 1007:
+            raise ValueError('invalid NR synchronization result')
+        if type(fc) not in (float, int) or not abs(fc - lo) < 8:
+            raise ValueError('invalid NR carrier frequency')
+        groups[fc].append(pci)
+    result = {
+        'mode': 'nr',
+        'snapshots': count,
+        'scs_khz': scs,
+        'pss_only': pss_only,
+        'sss': len(rows) - pss_only,
+        'broadcast': None,
+    }
+    if broadcast:
+        counts = {'attempted': 0, 'mib': 0, 'sib1': 0}
+        for fc, pcis in groups.items():
+            # A sync block near the edge can fall outside the recorded bandwidth.
+            if abs(fc * (1 - ppm * 1e-6) - lo) + 0.120 * scs > 8:
+                continue
+            cmd = [
+                sys.executable,
+                '-B',
+                decoders / 'nr/nr_decode.py',
+                capture,
+                str(fc),
+                str(scs),
+                *map(str, pcis),
+                '--ppm',
+                str(ppm),
+            ]
+            cells = _cells(cmd, 'nr_mib', lo, count, scs)
+            if [cell.get('pci') for cell in cells] != pcis:
+                raise ValueError('unexpected NR broadcast results')
+            for cell in cells:
+                blocks = cell.get('mib_blocks')
+                if type(blocks) is not int or blocks < 0:
+                    raise ValueError('invalid MIB count')
+                counts['attempted'] += 1
+                if blocks:
+                    counts['mib'] += 1
+                    sib = cell.get('sib1')
+                    if not isinstance(sib, dict) or 'hex' not in sib:
+                        raise ValueError('missing SIB1 result')
+                    counts['sib1'] += bool(sib['hex'])
+        result['broadcast'] = counts
+    return result
+
+
+def feed_event(summary):
+    """Convert only bounded numeric counts to console text; never relay decoder JSON."""
+
+    def number(obj, key):
+        value = obj.get(key) if isinstance(obj, dict) else None
+        if type(value) is not int or not 0 <= value <= 24:
+            raise ValueError('invalid NR replay count')
+        return value
+
+    if not isinstance(summary, dict) or summary.get('mode') != 'nr' or summary.get('scs_khz') not in (15, 30):
+        raise ValueError('expected an nr-replay summary')
+    pss, sss = number(summary, 'pss_only'), number(summary, 'sss')
+    metric = f'{pss} PSS-only / {sss} SSS'
+    counts = summary.get('broadcast')
+    if counts is not None:
+        mib, sib = number(counts, 'mib'), number(counts, 'sib1')
+        if not sib <= mib <= number(counts, 'attempted') <= sss:
+            raise ValueError('inconsistent NR broadcast counts')
+        metric = f'{sss} SSS / {mib} MIB / {sib} SIB1'
+    return '5G NR', f"{summary['scs_khz']} kHz SCS", metric, 'REPLAY'
