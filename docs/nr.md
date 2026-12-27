@@ -56,3 +56,23 @@ your receiver's clock correction in `--ppm` (default 0). CAP20 and CSI files are
 not FSB1. Raw recordings and decoder results may identify the location or network;
 keep them private. Only counts and spacing reach the summary, not frequencies,
 cell IDs, network identifiers, payloads or capture timestamps.
+
+## Capture one dwell on a bound Mac USB device
+
+Use only where authorized, on a dedicated XIAO C6 with the pinned Observatory
+receive-only firmware (not the CSI or original ESP-SDR image). No automatic
+flashing. The PHY may emit internal calibration tones at boot. Install the `usb`
+extra and confirm the [port, location and serial hash](field.md) first.
+
+```sh
+esp-sideband nr-capture "$PRIVATE/new.bin" --port "$PORT" --location "$LOCATION" \
+  --serial-sha256 "$SERIAL_HASH" --lo-mhz 2140 --antenna 1 --frames 170
+esp-sideband nr-replay "$PRIVATE/new.bin" --observatory "$OBS" --scs-khz 15 --ppm "$PPM" --broadcast
+```
+
+Use a private directory outside Git. The example LO is not a promise of coverage;
+use the local channel, its spacing and measured clock correction. Antenna 1 is
+U.FL, 0 onboard. The command checks firmware, temperature, receive-only audit
+and burst completion. Only complete CRC-checked recordings are linked into place
+with owner-only permissions, without replacing existing files. Use a filesystem
+supporting hard links. A replay of a hardware recording is still labeled REPLAY.

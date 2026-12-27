@@ -19,6 +19,7 @@ MODULE_COMMANDS = {
     "subg": "esp_sideband.subg",
     "motion": "esp_sideband.motion",
     "csi-live": "esp_sideband.csi_live",
+    "nr-capture": "esp_sideband.nr_capture",
     "wifi-csi": "esp_sideband.wifi_csi",
     "airsea": "esp_sideband.airsea",
 }
