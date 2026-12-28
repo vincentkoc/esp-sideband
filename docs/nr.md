@@ -57,6 +57,33 @@ not FSB1. Raw recordings and decoder results may identify the location or networ
 keep them private. The summary reports counts and spacing (plus `estimated_ppm` only in auto mode),
 not frequencies, cell IDs, network identifiers, payloads or capture timestamps.
 
+## Replay SIB1 with default allocation row 12
+
+If a recording yields a MIB but no SIB1, one possible reason is a scheduling
+row the pinned decoder skips. From the Sideband source distribution, after
+building Observatory as above, run:
+
+```sh
+mkdir -p build
+python tools/build_nr_row12.py "$OBS" build/nr-row12
+esp-sideband nr-replay "$PRIVATE/new.bin" --observatory "$OBS" --ppm auto \
+  --scs-khz 15 --broadcast --row12-dir build/nr-row12
+```
+
+Use a new private output directory on the same host. The helper checks the
+pinned `pdsch.py`, copies the NR dependencies and changes only the allocation
+guard. Default table A row 12 (zero-based time index 11, mapping type A,
+start symbol 1, length 13; TS 38.214 table 5.1.2.1.1-2) is allowed for SIB1
+with zero reserved bits. Interleaving, modulation limits and CRC checks are
+unchanged. Stock rows and the counts-only summary are unchanged too.
+
+The CLI verifies the adapted module digest and compares its runtime dependencies
+against the selected trusted checkout. Use only trusted directories. Rebuild in
+a fresh directory if the native library changes. The helper and generated
+decoder are GPL-3.0-only (Keven Crick's Observatory, `tools/COPYING.lte`);
+neither goes in the wheel. Omit `--row12-dir` for stock replay. This option
+cannot recover symbols that were never captured.
+
 ## Estimate the clock for a recording
 
 ```sh

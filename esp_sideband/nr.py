@@ -95,7 +95,30 @@ def _n38_raster(lo):
     return frequencies
 
 
-def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha256=None):
+def _row12_build(directory, stock):
+    # Only pdsch.py differs. The other runtime files must match the trusted local build.
+    directory = directory.resolve()
+    expected = '961e8f203b65f1566e257e9bb5a7bffc6f661f07cd63d9c3b626dcf5fd0cf6f1'
+    with (directory / 'pdsch.py').open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+            raise ValueError('row 12 decoder digest mismatch')
+    for name in (
+        'nr_decode.py',
+        'nrmib.py',
+        'type0.py',
+        'tables38212.py',
+        'sib1head.py',
+        '5G_bg2.csv',
+        'polar_scl.so',
+    ):
+        if (directory / name).read_bytes() != (stock / name).read_bytes():
+            raise ValueError(f'row 12 build differs from Observatory: {name}')
+    return directory
+
+
+def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha256=None, row12_dir=None):
+    if row12_dir is not None and not broadcast:
+        raise ValueError('supply --broadcast with --row12-dir')
     auto = ppm == 'auto'
     if scs not in (15, 30) or (not auto and (not math.isfinite(ppm) or abs(ppm) > 1000)):
         raise ValueError('expected 15 or 30 kHz spacing and a finite correction within ±1000 ppm')
@@ -123,6 +146,9 @@ def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha25
     ):
         raise ValueError(f'expected an Observatory checkout at {REVISION}')
     decoders = root / 'decoders'
+    broadcast_dir = decoders / 'nr'
+    if row12_dir is not None:
+        broadcast_dir = _row12_build(row12_dir, broadcast_dir)
     capture = path.resolve()
     sync = [n38_sync or decoders / 'nr_sync', capture, str(lo), str(ppm), str(scs)]
     rows = _cells(sync, 'nr', lo, count, scs, raster=raster)
@@ -159,7 +185,7 @@ def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha25
             cmd = [
                 sys.executable,
                 '-B',
-                decoders / 'nr/nr_decode.py',
+                broadcast_dir / 'nr_decode.py',
                 capture,
                 str(fc),
                 str(scs),

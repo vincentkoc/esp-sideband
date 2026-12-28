@@ -87,6 +87,9 @@ def main(argv=None):
     )
     replay_nr.add_argument("--n38-sync", type=Path, help="use the n38 30 kHz sync build (docs/nr.md)")
     replay_nr.add_argument("--sha256", help="trusted SHA-256 for --n38-sync")
+    replay_nr.add_argument(
+        "--row12-dir", type=Path, help="use the external SIB1 row 12 build with --broadcast (docs/nr.md)"
+    )
     replay_nr.add_argument("--broadcast", action="store_true", help="also try public MIB and SIB1 decoding")
     commands.add_parser("capabilities", help="list offline modes and supported transports")
     bound = commands.add_parser("device", help="use exactly one explicitly bound macOS port")
@@ -118,6 +121,7 @@ def main(argv=None):
                 args.scs_khz,
                 args.ppm,
                 args.broadcast,
+                row12_dir=args.row12_dir,
                 n38_sync=args.n38_sync,
                 sha256=args.sha256,
             )
