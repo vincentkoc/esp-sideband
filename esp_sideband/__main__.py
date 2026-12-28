@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import adsb, cap20, device, nr, sdr
+from . import adsb, cap20, device, lte, nr, sdr
 
 MODULE_COMMANDS = {
     "serve": "esp_sideband.console",
@@ -61,6 +61,13 @@ def main(argv=None):
     iq = commands.add_parser("adsb-iq", help="decode sample-aligned 2 MS/s offline IQ")
     iq.add_argument("input", type=Path)
     iq.add_argument("--format", choices=("cap20", "cu8"), default="cap20")
+    replay_lte = commands.add_parser("lte-replay", help="identify public LTE TDD networks in offline FSB1")
+    replay_lte.add_argument("input", type=Path)
+    replay_lte.add_argument("--decoder", required=True, type=Path, help="trusted TDD tower_sib1 executable")
+    replay_lte.add_argument("--sha256", required=True, help="expected digest of the trusted executable")
+    replay_lte.add_argument(
+        "--ppm", type=lambda text: text if text == "auto" else float(text), default="auto", metavar="PPM|auto"
+    )
     replay_nr = commands.add_parser(
         "nr-replay", help="count 5G NR sync and broadcast results in offline FSB1"
     )
@@ -100,11 +107,13 @@ def main(argv=None):
         elif args.action == "adsb-iq":
             reader = adsb.read_cu8 if args.format == "cu8" else cap20.read_burst
             result = {"frames": adsb.decode_iq(reader(args.input))}
+        elif args.action == "lte-replay":
+            result = lte.replay(args.input, args.decoder, args.sha256, args.ppm)
         elif args.action == "nr-replay":
             result = nr.replay(args.input, args.observatory, args.scs_khz, args.ppm, args.broadcast)
         elif args.action == "capabilities":
             result = {
-                "offline": ["cap20-spectrum", "waterfall", "df17-crc", "df17-iq", "nr-replay"],
+                "offline": ["cap20-spectrum", "waterfall", "df17-crc", "df17-iq", "nr-replay", "lte-replay"],
                 "field_modules": list(MODULE_COMMANDS.keys()),
                 "board": "xiao-nrf52840-sense",
                 "native": ["usb-control"],

@@ -48,7 +48,7 @@ def capture_info(path, *, snapshots=None):
                 # FSB1 board start tick follows the host timestamp, magic and sequence.
                 snapshots.append((struct.unpack_from('<Q', payload, 16)[0], payload[FRAME.size : -4]))
     if not 20 <= count <= 600:
-        raise ValueError('nr_sync requires 20–600 FSB1 snapshots per replay')
+        raise ValueError('expected 20–600 FSB1 snapshots per replay')
     return lo, count
 
 
