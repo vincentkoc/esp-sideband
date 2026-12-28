@@ -1,5 +1,6 @@
 """Offline 5G NR replay via an explicitly selected external Observatory build."""
 
+import hashlib
 import json
 import math
 import os
@@ -65,7 +66,7 @@ def _run(command, stage):
         raise ValueError(f'{stage} failed; check the external checkout and build (docs/nr.md)') from None
 
 
-def _cells(command, mode, lo, count, scs):
+def _cells(command, mode, lo, count, scs, *, raster=None):
     data = json.loads(_run(command, mode))
     if not isinstance(data, dict) or (
         data.get('mode'),
@@ -77,15 +78,40 @@ def _cells(command, mode, lo, count, scs):
     rows = data.get('cells')
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise ValueError('invalid NR decoder cells')
+    if raster is not None:
+        if data.get('raster_points') != len(raster) or any(row.get('fc_mhz') not in raster for row in rows):
+            raise ValueError('unexpected n38 synchronization raster')
     return rows
 
 
-def replay(path, observatory, scs, ppm, broadcast=False):
+def _n38_raster(lo):
+    # TS 38.104 5.4.3, n38 Case C, limited to the sync decoder's ±5.08 MHz.
+    frequencies = []
+    for gscn in range(6437, 6539):
+        n, offset = divmod(gscn + 1, 3)
+        khz = 1200 * n + 50 + 100 * offset
+        if abs(khz - lo * 1000) <= 5080:
+            frequencies.append(khz / 1000)
+    return frequencies
+
+
+def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha256=None):
     auto = ppm == 'auto'
     if scs not in (15, 30) or (not auto and (not math.isfinite(ppm) or abs(ppm) > 1000)):
         raise ValueError('expected 15 or 30 kHz spacing and a finite correction within ±1000 ppm')
     snapshots = [] if auto else None
     lo, count = capture_info(path, snapshots=snapshots)
+    if (n38_sync is None) != (sha256 is None):
+        raise ValueError('supply --n38-sync and --sha256 together')
+    raster = None
+    if n38_sync is not None:
+        raster = _n38_raster(lo)
+        if scs != 30 or not raster:
+            raise ValueError('expected --scs-khz 30 and a recording overlapping the n38 raster')
+        n38_sync = n38_sync.resolve()
+        with n38_sync.open('rb') as stream:
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != sha256.lower():
+                raise ValueError('n38 sync decoder digest mismatch')
     if auto:
         from .nr_clock import estimate_ppm
 
@@ -98,8 +124,8 @@ def replay(path, observatory, scs, ppm, broadcast=False):
         raise ValueError(f'expected an Observatory checkout at {REVISION}')
     decoders = root / 'decoders'
     capture = path.resolve()
-    sync = [decoders / 'nr_sync', capture, str(lo), str(ppm), str(scs)]
-    rows = _cells(sync, 'nr', lo, count, scs)
+    sync = [n38_sync or decoders / 'nr_sync', capture, str(lo), str(ppm), str(scs)]
+    rows = _cells(sync, 'nr', lo, count, scs, raster=raster)
     groups = defaultdict(list)
     pss_only = 0
     for row in rows:
@@ -120,6 +146,8 @@ def replay(path, observatory, scs, ppm, broadcast=False):
         'sss': len(rows) - pss_only,
         'broadcast': None,
     }
+    if raster is not None:
+        result.update(sync_raster='n38', raster_points=len(raster))
     if auto:
         result['estimated_ppm'] = ppm
     if broadcast:

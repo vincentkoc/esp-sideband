@@ -98,3 +98,50 @@ U.FL, 0 onboard. The command checks firmware, temperature, receive-only audit
 and burst completion. Only complete CRC-checked recordings are linked into place
 with owner-only permissions, without replacing existing files. Use a filesystem
 supporting hard links. A replay of a hardware recording is still labeled REPLAY.
+
+## Optional 30 kHz n38 search
+
+The pinned `nr_sync` uses the n41 step at 30 kHz. This skips two out of
+three global raster positions, including valid n38 synchronization blocks.
+Use this opt-in build for **n38 at 30 kHz** only. Keep the stock build for
+15 kHz and n41. The mode selects a search grid, not proof of an operating band.
+
+From a Sideband checkout or unpacked source distribution, using the trusted
+`OBS` checkout above, Python 3.12+ and a C compiler:
+
+```sh
+mkdir -p build
+N38_SHA=$(python3 tools/build_n38.py "$OBS" build/n38) || exit 1
+esp-sideband nr-replay "$PRIVATE/new.bin" --observatory "$OBS" --scs-khz 30 \
+  --ppm auto --n38-sync build/n38/nr_sync_n38 --sha256 "$N38_SHA" --broadcast
+```
+
+The offline helper checks the pinned `nr_sync.c` by SHA-256 and creates a new
+build directory. Save the digest separately; it identifies the executable,
+not its trustworthiness. The helper and external decoder are GPL-3.0-only
+(Keven Crick's Observatory; `tools/COPYING.lte`). No upstream files change.
+The broadcast stage still requires the original Python and polar decoder.
+
+[TS 38.104 §5.4.3](https://www.etsi.org/deliver/etsi_ts/138100_138199/138104/18.05.00_60/ts_138104v180500p.pdf)
+assigns GSCN 6437–6538 (step 1) to this case. The summary adds `sync_raster`
+(`n38`) and `raster_points`. The latter counts search frequencies, not cells.
+At 2590 MHz there are 26 within ±5.08 MHz instead of nine. Only 21 fit a
+full 240-subcarrier block at nominal clock; the broadcast stage checks this
+separately with the clock correction. No sync in a recording cannot exclude
+a deployment: bandwidth, dwell, timing and signal quality matter.
+
+A shifted primary sequence can match on only the overlapping carriers at
+another frequency. For unresolved primary-only candidates with at least three
+looks, this build rejects outer-quarter coherent powers differing by more than
+8:1. This heuristic may miss strongly frequency-selective primary-only signals;
+it never suppresses a resolved secondary sync. The optional `test_n38.py`
+compiler test (`SIDEBAND_OBSERVATORY="$OBS"`) uses two seeded sync-only signals,
+wrong-sequence controls and a primary-only example. It does not test NR data.
+
+### Planning an n1 replay
+
+At 15 kHz the stock search covers ±6.04 MHz. A recording at 2140 MHz covers
+30 of the 141 n1 raster positions (GSCN 5279–5419, channels above 3 MHz).
+Adding separate recordings at 2118, 2130, 2152 and 2164 MHz covers the rest
+geometrically. This is a nominal frequency plan, not an operator map, a
+simultaneous scan or evidence of reception. Recalibrate each capture.
