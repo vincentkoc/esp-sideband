@@ -9,21 +9,45 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+
 from esp_sideband import __main__ as cli
 from esp_sideband import console, nr
 
 
-def frame(lo=2140):
+def frame(lo=2140, tick=0, packed=bytes(16380)):
     header = bytearray(52)
     header[:4] = b'FSB1'
+    struct.pack_into('<Q', header, 8, tick)
     struct.pack_into('<HHBB', header, 32, 16380, lo, 6, 4)
     struct.pack_into('<I', header, 48, 16380)
-    data = header + bytes(16380)
+    data = header + packed
     return struct.pack('<cId', b'F', len(data) + 12, 0) + data + struct.pack('<I', zlib.crc32(data))
 
 
 def response(mode, cells):
     return json.dumps(dict(mode=mode, snapshots=20, lo_mhz=2140, scs_khz=15, cells=cells)).encode()
+
+
+def snapshots(scs, *clocks):
+    """Make independent random symbols with a repeated tail, not a decoder fixture."""
+    rng = np.random.default_rng(883)
+    useful = 16_000 / scs
+    symbols = 7 * (scs // 15)
+    for i in range(64):
+        tick = i * 10_017_939
+        phase = tick / 10 / (1 + clocks[i % len(clocks)] * 1e-6) % 8000
+        data = rng.integers(256, size=16380, dtype=np.uint8)
+        for slot in range(4):
+            start = slot * 8000 - phase
+            for j in range(symbols):
+                cp = round(useful * (160 if j == 0 else 144) / 2048)
+                a = round(start)
+                b = a + round(useful)
+                if a >= 0 and b + cp <= len(data):
+                    data[a : a + cp] = data[b : b + cp]
+                start += useful * (1 + (160 if j == 0 else 144) / 2048)
+        yield tick, data.tobytes()
 
 
 class NRTest(unittest.TestCase):
@@ -81,6 +105,41 @@ class NRTest(unittest.TestCase):
         summary['sss'] = 'private'
         with self.assertRaises(ValueError):
             console.ConsoleState(nr_summary=summary)
+
+    def test_auto_estimates_each_recording_and_passes_same_value_to_both_decoders(self):
+        for scs, ppm in [(15, -7.3), (30, 4.1)]:
+            self.path.write_bytes(b''.join(frame(tick=t, packed=iq) for t, iq in snapshots(scs, ppm)))
+            sync = dict(tier='SSS', pci=123, fc_mhz=2140.55)
+            decoded = dict(pci=123, mib_blocks=0)
+            outputs = [nr.REVISION.encode()]
+            for mode, cell in [('nr', sync), ('nr_mib', decoded)]:
+                outputs.append(
+                    json.dumps(dict(mode=mode, snapshots=64, lo_mhz=2140, scs_khz=15, cells=[cell]))
+                )
+            buf = io.StringIO()
+            with patch.object(nr, '_run', side_effect=outputs) as run, redirect_stdout(buf):
+                cli.main([*self.args[:-1], 'auto', '--broadcast'])
+            correction = json.loads(buf.getvalue())['estimated_ppm']
+            self.assertAlmostEqual(correction, ppm, delta=0.2)
+            self.assertEqual(run.call_args_list[1].args[0][3], str(correction))
+            self.assertEqual(run.call_args_list[2].args[0][-1], str(correction))
+
+    def test_auto_rejects_weak_or_conflicting_clocks_before_decoding(self):
+        rng = np.random.default_rng(279)
+        repeated = rng.bytes(16380)
+        with patch.object(nr, '_run') as run:
+            for series in (
+                [(0, bytes(16380))] * 64,
+                [(i * 10_000_000, repeated) for i in range(64)],
+                [(i * 10_000_000, bytes([i]) * 16380) for i in range(64)],
+                [(i * 10_000_000, rng.bytes(16380)) for i in range(64)],
+                snapshots(15, -10, 10),
+                snapshots(30, 25),
+            ):
+                self.path.write_bytes(b''.join(frame(tick=t, packed=iq) for t, iq in series))
+                with self.assertRaisesRegex(ValueError, 'clock|timestamps'):
+                    nr.replay(self.path, self.root, 30, 'auto')
+            run.assert_not_called()
 
     def test_no_sync_and_optional_broadcast(self):
         for broadcast in (True, False):

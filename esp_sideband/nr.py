@@ -15,7 +15,7 @@ RECORD = struct.Struct('<cI')
 FRAME = struct.Struct('<8x4s28xHHBB10xI')
 
 
-def capture_info(path):
+def capture_info(path, *, snapshots=None):
     """Reject incomplete or mixed captures rather than decoding just a valid prefix."""
     lo = None
     count = 0
@@ -44,6 +44,9 @@ def capture_info(path):
                 raise ValueError('expected a single nonzero LO')
             lo = mhz
             count += 1
+            if snapshots is not None and count <= 600:
+                # FSB1 board start tick follows the host timestamp, magic and sequence.
+                snapshots.append((struct.unpack_from('<Q', payload, 16)[0], payload[FRAME.size : -4]))
     if not 20 <= count <= 600:
         raise ValueError('nr_sync requires 20–600 FSB1 snapshots per replay')
     return lo, count
@@ -78,9 +81,15 @@ def _cells(command, mode, lo, count, scs):
 
 
 def replay(path, observatory, scs, ppm, broadcast=False):
-    if scs not in (15, 30) or not math.isfinite(ppm) or abs(ppm) > 1000:
+    auto = ppm == 'auto'
+    if scs not in (15, 30) or (not auto and (not math.isfinite(ppm) or abs(ppm) > 1000)):
         raise ValueError('expected 15 or 30 kHz spacing and a finite correction within ±1000 ppm')
-    lo, count = capture_info(path)
+    snapshots = [] if auto else None
+    lo, count = capture_info(path, snapshots=snapshots)
+    if auto:
+        from .nr_clock import estimate_ppm
+
+        ppm = estimate_ppm(snapshots)
     root = observatory.resolve()
     if (
         not (root / '.git').exists()
@@ -111,6 +120,8 @@ def replay(path, observatory, scs, ppm, broadcast=False):
         'sss': len(rows) - pss_only,
         'broadcast': None,
     }
+    if auto:
+        result['estimated_ppm'] = ppm
     if broadcast:
         counts = {'attempted': 0, 'mib': 0, 'sib1': 0}
         for fc, pcis in groups.items():

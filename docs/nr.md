@@ -54,8 +54,30 @@ For other authorized recordings, use 20–600 CRC-valid FSB1 snapshots at one LO
 Choose `--scs-khz 15` (default) or `30` for the upstream search raster and supply
 your receiver's clock correction in `--ppm` (default 0). CAP20 and CSI files are
 not FSB1. Raw recordings and decoder results may identify the location or network;
-keep them private. Only counts and spacing reach the summary, not frequencies,
-cell IDs, network identifiers, payloads or capture timestamps.
+keep them private. The summary reports counts and spacing (plus `estimated_ppm` only in auto mode),
+not frequencies, cell IDs, network identifiers, payloads or capture timestamps.
+
+## Estimate the clock for a recording
+
+```sh
+esp-sideband nr-replay "$PRIVATE/new.bin" --observatory "$OBS" --ppm auto --scs-khz 30 --broadcast
+```
+
+`--ppm auto` estimates one constant correction from this file before starting
+any decoder. It uses the C6's 160 MHz board ticks, not host arrival times.
+It measures repeated OFDM symbol tails (normal cyclic prefix) at 15 and 30 kHz
+and searches for timing drift that aligns their harmonics across snapshots.
+The reference can be LTE even when searching for NR. The requested `--scs-khz`
+still selects the **NR** search. The same correction goes to sync and broadcast.
+A clock estimate is not evidence of an NR cell.
+
+Use distinct snapshots with increasing board timestamps spanning 2–20 seconds
+and a strong, stable OFDM signal. The search covers ±25 ppm in 0.1 ppm steps; grid spacing is not
+an accuracy guarantee. Weak signals, ambiguous peaks, boundary maxima, or
+conflicting estimates stop replay with status 2, never a silent zero correction.
+Use a measured numeric `--ppm` for short recordings, including the synthetic
+example above, or if auto cannot lock. A numeric correction or the default
+zero skips estimation and keeps the original summary format.
 
 ## Capture one dwell on a bound Mac USB device
 

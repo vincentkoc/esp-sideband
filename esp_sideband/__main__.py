@@ -71,7 +71,13 @@ def main(argv=None):
     replay_nr.add_argument(
         "--scs-khz", type=int, choices=(15, 30), default=15, help="subcarrier spacing (default 15)"
     )
-    replay_nr.add_argument("--ppm", type=float, default=0.0, help="receiver clock correction (default 0)")
+    replay_nr.add_argument(
+        "--ppm",
+        type=lambda text: text if text == "auto" else float(text),
+        default=0.0,
+        metavar="PPM|auto",
+        help="receiver clock correction or auto from recorded OFDM timing (default 0)",
+    )
     replay_nr.add_argument("--broadcast", action="store_true", help="also try public MIB and SIB1 decoding")
     commands.add_parser("capabilities", help="list offline modes and supported transports")
     bound = commands.add_parser("device", help="use exactly one explicitly bound macOS port")
