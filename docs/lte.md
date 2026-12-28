@@ -38,9 +38,39 @@ wheel. The recipe and external decoder are GPL-3.0-only (see `tools/COPYING.lte`
 based on Keven Crick’s [terrestrial decoder](https://github.com/Keven-Crick/esp32-space-observatory/tree/bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba/decoders).
 Only `tower_sib1.c` and `ltedec.c` are used. The upstream tree stays untouched.
 
-To run the optional compiler test, use `SIDEBAND_OBSERVATORY=build/observatory
-python3 -m unittest discover -s tests -p test_build_lte.py` from the checkout.
-It checks the public synthetic FDD sample in both modes, not a positive TDD decode.
+## Reproduce a positive decode without hardware
+
+With the same checkout and Python environment (including NumPy and the LTE extra):
+
+```sh
+python3 tools/make_lte_tdd.py build/observatory build/synthetic-tdd.bin &&
+  esp-sideband lte-replay build/synthetic-tdd.bin --decoder "$DECODER" --sha256 "$EXPECTED_SHA256" > build/synthetic.json &&
+  esp-sideband serve --lte-json build/synthetic.json
+```
+
+Expect **001-01 · Band 40 · REPLAY**. This is a test network, not reception.
+The GPL-3.0-only helper checks the pinned `samples/make_samples.py` digest,
+adapts only its recording and LTE code in a temporary directory, and refuses
+to replace an existing recording. It generates 64 seeded, noisy snapshots at
+2350 MHz (10 MHz channel, one port, configuration 2/7, +2.5 ppm). No RF input,
+transmission, real identifiers, or private recordings are involved.
+
+The six-block assignment starts at block 22, deliberately between group
+boundaries and overlapping the central synchronization region. The TDD 1A
+search first tries group-aligned starts to preserve weak-signal recovery.
+Only after a miss does it try every localized start with the original length
+limits. This second pass costs more CPU and memory. It is not a
+complete decoder for every possible LTE grant.
+
+Run the optional compiler and end-to-end tests from the checkout:
+
+```sh
+SIDEBAND_OBSERVATORY=build/observatory python3 -m unittest discover -s tests -p test_build_lte.py
+```
+
+The tests also use the public FDD control and omit every even-frame subframe 5
+window in the TDD fixture. This leaves the master broadcast but no SIB1. Random
+shuffles are not a reliable negative here: complete valid blocks can survive.
 
 ## Replay
 

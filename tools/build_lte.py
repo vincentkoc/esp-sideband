@@ -22,7 +22,7 @@ SOURCES = {
 
 # Match small expressions, not whole minified C lines. Preserve FDD for the upstream control.
 EDITS = (
-    ('static int S, gain;', 'static int S, gain, tdd;'),
+    ('static int S, gain;', 'static int S, gain, tdd, wide;'),
     ('load(v[1], lo);', 'tdd = env("TDD", 0) == 1; load(v[1], lo);'),
     # TS 36.211: PSS in symbol 2 of SF1/6, SSS in the last symbol of SF0/5.
     ('a - OFF(6) + OFF(5)', 'a - (tdd ? 500.0 + OFF(2) - OFF(6) : OFF(6) - OFF(5))'),
@@ -30,6 +30,16 @@ EDITS = (
     ('if ((s == 5 || s == 6) && k >=', 'if ((tdd ? s == 13 : (s == 5 || s == 6)) && k >='),
     # SF5 only, PHICH multiplier m_i = 0; not a search over all TDD configurations.
     ('const int g = (NG[', 'const int g = tdd ? 0 : (NG['),
+    # Type 2 localized grants need not start at a resource block group boundary.
+    # Keep upstream lengths: <= 3 per start for 50 RB, <= 2 for 75/100 RB (MAXO=300).
+    # Try aligned grants first for weak signals. Only expand after all four channel
+    # estimates miss. Reset per cell and never expand the FDD control.
+    ('for (int s = 0; s < rb; s += P)', 'for (int s = 0; s < rb; s += (wide ? 1 : P))'),
+    (
+        'for (int k = 0; k < 4 && !hit; k++) { channel(MEM[k]);',
+        'for (int pass = 0; pass <= tdd && !hit; pass++) '
+        'for (int k = 0; k < 4 && !hit; k++) { wide = pass; channel(MEM[k]);',
+    ),
     # TS 36.212 DCI 1A: one extra HARQ bit shifts RV and TPC, plus two trailing DAI bits (zero).
     ('int a = 15 + bitsfor', 'int a = (tdd ? 18 : 15) + bitsfor'),
     (
