@@ -54,8 +54,36 @@ For other authorized recordings, use 20–600 CRC-valid FSB1 snapshots at one LO
 Choose `--scs-khz 15` (default) or `30` for the upstream search raster and supply
 your receiver's clock correction in `--ppm` (default 0). CAP20 and CSI files are
 not FSB1. Raw recordings and decoder results may identify the location or network;
-keep them private. The summary reports counts and spacing (plus `estimated_ppm` only in auto mode),
+keep them private. By default the summary reports counts and spacing (plus `estimated_ppm` only in auto mode),
 not frequencies, cell IDs, network identifiers, payloads or capture timestamps.
+
+## Show public networks and advertised bands
+
+Counts stay the default. Install the `nr` extra (`python -m pip install '.[nr]'`
+from source) to opt in to independent SIB1 parsing. The `lte` extra supplies the
+same dependency. Use a private directory for the summary:
+
+```sh
+esp-sideband nr-replay "$PRIVATE/new.bin" --observatory "$OBS" --ppm auto \
+  --broadcast --networks > "$PRIVATE/nr.json" &&
+  esp-sideband serve --nr-json "$PRIVATE/nr.json"
+```
+
+Add `--row12-dir` as described below when needed. The optional `networks`
+list contains distinct combinations of `plmns` (public network codes) and
+`bands` (advertised NR band numbers). One shared broadcast can name several
+operators. Multiple bands do not imply separate transmitters. Missing band
+information stays empty: the synthetic example advertises `001-01` and no band.
+No decoded SIB1 gives `[]`. With a decoded block, a noncanonical encoding,
+nonzero trailing padding or disagreement with the decoder's network codes
+stops replay. No raw bits, tracking area, location or cell identity are exported.
+
+The console labels known Singapore codes locally (Singtel, M1, StarHub and
+SIMBA; [ITU E.212](https://www.itu.int/rec/T-REC-E.212/en) and
+[SIMBA update](https://www.itu.int/dms_pub/itu-t/opb/sp/T-SP-OB.1295-2024-OAS-PDF-E.pdf)).
+Other networks retain their numeric codes. Names are display hints, not a
+subscriber or tower lookup. The feed shows network rows before the counts;
+small screens show only the newest row. Use the JSON for the complete list.
 
 ## Replay SIB1 with default allocation row 12
 
@@ -75,7 +103,7 @@ pinned `pdsch.py`, copies the NR dependencies and changes only the allocation
 guard. Default table A row 12 (zero-based time index 11, mapping type A,
 start symbol 1, length 13; TS 38.214 table 5.1.2.1.1-2) is allowed for SIB1
 with zero reserved bits. Interleaving, modulation limits and CRC checks are
-unchanged. Stock rows and the counts-only summary are unchanged too.
+unchanged. Stock rows and the default counts-only summary are unchanged too.
 
 The CLI verifies the adapted module digest and compares its runtime dependencies
 against the selected trusted checkout. Use only trusted directories. Rebuild in

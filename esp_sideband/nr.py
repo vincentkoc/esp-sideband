@@ -116,7 +116,20 @@ def _row12_build(directory, stock):
     return directory
 
 
-def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha256=None, row12_dir=None):
+def replay(
+    path,
+    observatory,
+    scs,
+    ppm,
+    broadcast=False,
+    *,
+    n38_sync=None,
+    sha256=None,
+    row12_dir=None,
+    networks=False,
+):
+    if networks and not broadcast:
+        raise ValueError('supply --broadcast with --networks')
     if row12_dir is not None and not broadcast:
         raise ValueError('supply --broadcast with --row12-dir')
     auto = ppm == 'auto'
@@ -178,6 +191,8 @@ def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha25
         result['estimated_ppm'] = ppm
     if broadcast:
         counts = {'attempted': 0, 'mib': 0, 'sib1': 0}
+        if networks:
+            result['networks'] = []
         for fc, pcis in groups.items():
             # A sync block near the edge can fall outside the recorded bandwidth.
             if abs(fc * (1 - ppm * 1e-6) - lo) + 0.120 * scs > 8:
@@ -207,6 +222,12 @@ def replay(path, observatory, scs, ppm, broadcast=False, *, n38_sync=None, sha25
                     if not isinstance(sib, dict) or 'hex' not in sib:
                         raise ValueError('missing SIB1 result')
                     counts['sib1'] += bool(sib['hex'])
+                    if networks and sib['hex'] is not None:
+                        from .nr_networks import parse
+
+                        network = parse(sib)
+                        if network not in result['networks']:
+                            result['networks'].append(network)
         result['broadcast'] = counts
     return result
 
@@ -231,3 +252,14 @@ def feed_event(summary):
             raise ValueError('inconsistent NR broadcast counts')
         metric = f'{sss} SSS / {mib} MIB / {sib} SIB1'
     return '5G NR', f"{summary['scs_khz']} kHz SCS", metric, 'REPLAY'
+
+
+def feed_events(summary):
+    counts = feed_event(summary)
+    if 'networks' not in summary:
+        return [counts]
+    if summary.get('broadcast') is None:
+        raise ValueError('NR networks require broadcast counts')
+    from .nr_networks import events
+
+    return [*events(summary['networks'], summary['broadcast']['sib1']), counts]

@@ -125,7 +125,8 @@ class ConsoleState:
         self._reset_csi()
         self._seed_feed()
         if nr_summary is not None:
-            self._log(*nr.feed_event(nr_summary))
+            for event in reversed(nr.feed_events(nr_summary)):
+                self._log(*event)
         if lte_summary is not None:
             for event in reversed(lte.feed_events(lte_summary)):
                 self._log(*event)

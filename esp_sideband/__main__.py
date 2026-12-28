@@ -90,6 +90,11 @@ def main(argv=None):
     replay_nr.add_argument(
         "--row12-dir", type=Path, help="use the external SIB1 row 12 build with --broadcast (docs/nr.md)"
     )
+    replay_nr.add_argument(
+        "--networks",
+        action="store_true",
+        help="include public PLMNs and bands (requires --broadcast and the nr extra)",
+    )
     replay_nr.add_argument("--broadcast", action="store_true", help="also try public MIB and SIB1 decoding")
     commands.add_parser("capabilities", help="list offline modes and supported transports")
     bound = commands.add_parser("device", help="use exactly one explicitly bound macOS port")
@@ -122,6 +127,7 @@ def main(argv=None):
                 args.ppm,
                 args.broadcast,
                 row12_dir=args.row12_dir,
+                networks=args.networks,
                 n38_sync=args.n38_sync,
                 sha256=args.sha256,
             )
