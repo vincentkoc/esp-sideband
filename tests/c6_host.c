@@ -42,6 +42,18 @@ int host_percent(void) { return motion_calibrated_percent(&meter); }
 float host_score(void) { return meter.score; }
 float host_limit(void) { return meter.limit; }
 
+int host_points(void) {
+  int seen = 0;
+  for (int i = 0; i < SB_COLS; i++) seen += view.csi.history[i] > 0;
+  return seen;
+}
+
+int host_quiet(uint64_t still_ms) {
+  meter.clock_us = meter.moved_us + still_ms * 1000;
+  view_refresh(&view, &meter, 11, 0);
+  return view.csi.quiet_ms;
+}
+
 int host_draw(uint32_t now_us, uint8_t *out) {
   view_refresh(&view, &meter, 11, now_us);
   hp_begin(&ui, now_us / 1000);

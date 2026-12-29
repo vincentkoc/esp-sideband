@@ -14,10 +14,11 @@
 #include "halfpane_icons.h"
 #include "view.h"
 
-enum { SDA = 22, SCL = 23, ADDRESS = 0x3C, WIDTH = 128, HEIGHT = 64, PROBE_MS = 50, FRAME_US = 200000, WAIT_MS = 100 };
+enum { SDA = 22, SCL = 23, ADDRESS = 0x3C, WIDTH = 128, HEIGHT = 64, PROBE_MS = 50, FRAME_US = 200000, RETRY_US = 1000000, WAIT_MS = 100 };
 
 static volatile QueueHandle_t packets;
 static volatile uint8_t tuned;
+static i2c_master_bus_handle_t bus;
 static esp_lcd_panel_handle_t oled;
 static esp_err_t sent;
 static motion_meter meter;
@@ -32,6 +33,14 @@ static void flush(void *user, const hp_rect *r, const uint8_t *px, size_t len, i
   if (err != ESP_OK) sent = err;
 }
 
+static bool answers(void) {
+  if (i2c_master_probe(bus, ADDRESS, PROBE_MS) == ESP_OK) return true;
+  i2c_master_bus_reset(bus);
+  return i2c_master_probe(bus, ADDRESS, PROBE_MS) == ESP_OK;
+}
+
+static bool set_up(void) { return esp_lcd_panel_init(oled) == ESP_OK && esp_lcd_panel_mirror(oled, false, false) == ESP_OK; }
+
 static bool find_oled(void) {
   static const char *const chatty[] = {"i2c.master", "lcd_panel.io.i2c", "lcd_panel.ssd1306"};
   for (int i = 0; i < 3; i++) esp_log_level_set(chatty[i], ESP_LOG_NONE);
@@ -43,9 +52,8 @@ static bool find_oled(void) {
       .glitch_ignore_cnt = 7,
       .flags.enable_internal_pullup = true,
   };
-  i2c_master_bus_handle_t bus;
   if (i2c_new_master_bus(&bus_config, &bus) != ESP_OK) return false;
-  if (i2c_master_probe(bus, ADDRESS, PROBE_MS) != ESP_OK) {
+  if (!answers()) {
     i2c_del_master_bus(bus);
     return false;
   }
@@ -61,8 +69,7 @@ static bool find_oled(void) {
   const esp_lcd_panel_dev_config_t oled_config = {.reset_gpio_num = -1, .bits_per_pixel = 1, .vendor_config = &height};
   esp_lcd_panel_io_handle_t io;
   return esp_lcd_new_panel_io_i2c(bus, &io_config, &io) == ESP_OK &&
-         esp_lcd_new_panel_ssd1306(io, &oled_config, &oled) == ESP_OK && esp_lcd_panel_init(oled) == ESP_OK &&
-         esp_lcd_panel_mirror(oled, false, false) == ESP_OK;
+         esp_lcd_new_panel_ssd1306(io, &oled_config, &oled) == ESP_OK && set_up();
 }
 
 static void draw(uint32_t now_us, uint8_t channel) {
@@ -70,6 +77,13 @@ static void draw(uint32_t now_us, uint8_t channel) {
   hp_begin(&ui, (uint32_t)(esp_timer_get_time() / 1000));
   sb_draw_csi(&ui, &view.csi);
   hp_end(&ui);
+}
+
+static void start(uint32_t now_us, uint8_t channel) {
+  sent = ESP_OK;
+  hp_invalidate(&ui);
+  draw(now_us, channel);
+  if (sent == ESP_OK) sent = esp_lcd_panel_disp_on_off(oled, true);
 }
 
 static void take(const csi_item_t *item) {
@@ -82,26 +96,23 @@ static void screen_task(void *arg) {
   static csi_item_t item;
   uint8_t channel = tuned;
   uint32_t drawn_us = 0;
-  draw((uint32_t)esp_timer_get_time(), channel);
-  esp_lcd_panel_disp_on_off(oled, true);
-  while (sent == ESP_OK) {
+  start((uint32_t)esp_timer_get_time(), channel);
+  while (true) {
     bool got = xQueueReceive(packets, &item, pdMS_TO_TICKS(WAIT_MS)) == pdTRUE;
     if (channel != tuned) {
       channel = tuned;
       motion_reset(&meter);
-      view_reset(&view);
     }
     if (got && item.channel == channel) take(&item);
     uint32_t now_us = (uint32_t)esp_timer_get_time();
-    motion_phase before = meter.phase;
     motion_tick(&meter, now_us);
-    if (before != MOTION_SEARCHING && meter.phase == MOTION_SEARCHING) view_reset(&view);
-    if (now_us - drawn_us < FRAME_US) continue;
+    if (now_us - drawn_us < (sent == ESP_OK ? FRAME_US : RETRY_US)) continue;
     drawn_us = now_us;
-    draw(now_us, channel);
+    if (sent == ESP_OK)
+      draw(now_us, channel);
+    else if (answers() && set_up())
+      start(now_us, channel);
   }
-  packets = NULL;
-  vTaskDelete(NULL);
 }
 
 bool screen_start(uint8_t channel) {

@@ -12,7 +12,17 @@ static void add_point(sb_csi *c) {
   c->scores = SB_COLS;
 }
 
+static void follow(csi_view *v, const motion_meter *m) {
+  if (v->csi.phase != SB_SEARCHING && m->phase == MOTION_SEARCHING) view_reset(v);
+}
+
+static int32_t since_ms(uint64_t now_us, uint64_t then_us) {
+  uint64_t passed = (now_us - then_us) / 1000;
+  return passed < INT32_MAX ? (int32_t)passed : INT32_MAX;
+}
+
 void view_packet(csi_view *v, const motion_meter *m, motion_result result, uint32_t at_us) {
+  follow(v, m);
   if (result == MOTION_IGNORED) return;
   v->packets++;
   if (result != MOTION_SCORED) return;
@@ -27,6 +37,7 @@ void view_packet(csi_view *v, const motion_meter *m, motion_result result, uint3
 void view_refresh(csi_view *v, const motion_meter *m, uint8_t channel, uint32_t now_us) {
   static const sb_phase phases[] = {
       [MOTION_SEARCHING] = SB_SEARCHING, [MOTION_CALIBRATING] = SB_CALIBRATING, [MOTION_WATCHING] = SB_WATCHING};
+  follow(v, m);
   uint32_t passed = now_us - v->rate_us;
   if (passed >= VIEW_RATE_US) {
     v->csi.packets_per_s10 = (int32_t)((uint64_t)v->packets * 10000000 / passed);
@@ -39,6 +50,6 @@ void view_refresh(csi_view *v, const motion_meter *m, uint8_t channel, uint32_t 
   v->csi.limit = ten_thousandths(m->limit);
   v->csi.events = (int32_t)m->events;
   v->csi.motion = m->active;
-  v->csi.quiet_ms = m->moved_us ? (int32_t)((m->clock_us - m->moved_us) / 1000) : SB_UNKNOWN;
+  v->csi.quiet_ms = m->moved_us ? since_ms(m->clock_us, m->moved_us) : SB_UNKNOWN;
   v->csi.calibrated_percent = motion_calibrated_percent(m);
 }

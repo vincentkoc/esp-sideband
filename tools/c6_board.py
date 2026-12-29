@@ -13,6 +13,7 @@ class Board:
     def __init__(self):
         self.c = ctypes.CDLL(str(LIBRARY))
         self.c.host_feed.argtypes = [ctypes.c_char_p, *[ctypes.c_int] * 3, ctypes.c_uint32, ctypes.c_char_p]
+        self.c.host_quiet.argtypes = [ctypes.c_uint64]
         self.c.host_tick.argtypes = [ctypes.c_uint32]
         self.c.host_draw.argtypes = [ctypes.c_uint32, ctypes.c_char_p]
         for name in ("host_score", "host_limit"):

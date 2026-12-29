@@ -123,6 +123,29 @@ class ScreenTest(unittest.TestCase):
             lit = sum(byte.bit_count() for byte in frame)
             self.assertTrue(200 < lit < 5000, lit)
 
+    def test_a_new_station_starts_with_an_empty_graph(self):
+        board, rng = Board(), random.Random(9)
+        ts = lock(board, rng, 62)
+        for _ in range(300):
+            ts += 50_000
+            board.feed(ts, packet(rng, 62, 0, 0))
+        board.draw(ts)
+        self.assertGreater(board.c.host_points(), 2)
+        board.feed(ts + 9_990_000, packet(rng, 62, 0, 0), station=4)
+        self.assertGreater(board.c.host_points(), 2)
+        board.feed(ts + 10_010_000, packet(rng, 62, 0, 0), station=4)
+        self.assertEqual(board.c.host_phase(), SEARCHING)
+        self.assertEqual(board.c.host_points(), 0)
+
+    def test_a_room_that_stays_still_for_weeks_never_reads_as_now(self):
+        board, rng = Board(), random.Random(8)
+        ts = lock(board, rng, 62)
+        for elapsed in range(50_000, 20_000_000, 50_000):
+            board.feed(ts + elapsed, packet(rng, 62, elapsed > 16_000_000, elapsed / 200_000))
+        self.assertGreater(board.c.host_events(), 0)
+        self.assertEqual(board.c.host_quiet(5000), 5000)
+        self.assertEqual(board.c.host_quiet(2**31 + 9), 2**31 - 1)
+
 
 if __name__ == "__main__":
     unittest.main()
