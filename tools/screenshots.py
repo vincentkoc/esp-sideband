@@ -120,7 +120,9 @@ def oled(out):
 
 def lora(out):
     with tempfile.TemporaryDirectory() as made:
-        subprocess.run(["make", "test-firmware"], cwd=ROOT, env=os.environ | {"LAB_SCREENS": made}, check=True)
+        subprocess.run(
+            ["make", "test-firmware"], cwd=ROOT, env=os.environ | {"LAB_SCREENS": made}, check=True
+        )
         bits = Path(made, "lora-match.pbm").read_text().split()[3:]
     rows = [[int(bit) for bit in bits[at : at + 128]] for at in range(0, len(bits), 128)]
     save_oled(rows, out / "oled-lora.png")
