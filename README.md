@@ -85,6 +85,10 @@ A bundle is a summary, not a recording of the waveform. It can include baseline 
 
 `make firmware` builds the USB control image. `make firmware-lora` adds the fixed SX1262 receive profile for a 32 MHz crystal module with DIO2 RF switching. The [pin assignments](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs) and [receive profile](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs) are compiled into the image. Both targets check the ARM application slot before copying the ELF to `build/firmware/`.
 
+The LoRa image can also show results on a 128 × 64 SSD1306 display at address `0x3C`, with SDA on D4 and SCL on D5, as on the Seeed XIAO Expansion Board. It looks for the display once, at power-up. Without one, the image works as before. Building it needs an Arm C compiler (`arm-none-eabi-gcc` with newlib).
+
+![LoRa receiver display after a match, drawn by the firmware's own code from a test result](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/screens/oled-lora.png)
+
 ### Verify the board on macOS
 
 Use a source checkout on macOS for the native USB helper. Run `make usb-helper`, then use an owner-only JSON file outside the checkout with exactly four string fields. Set `vid` to `2886`, `pid` to `8045`, `port` to the verified callout path and `location` to the physical USB location ID as `0x` followed by eight lowercase hexadecimal digits. The location ID must be nonzero. Set `BINDING` to the file path and `PORT` to the same verified port.

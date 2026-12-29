@@ -4,6 +4,7 @@ import argparse
 import ast
 import json
 import math
+import os
 import random
 import subprocess
 import tempfile
@@ -97,8 +98,8 @@ class Recorder:
         self.packets.append((int(fields[9]), ast.literal_eval(fields[14].strip().strip('"'))))
 
 
-def save_oled(frame, path, zoom=5, border=6):
-    lit = np.pad(np.array(pixels(frame), dtype=bool), border).repeat(zoom, 0).repeat(zoom, 1)
+def save_oled(rows, path, zoom=5, border=6):
+    lit = np.pad(np.array(rows, dtype=bool), border).repeat(zoom, 0).repeat(zoom, 1)
     imsave(path, np.where(lit[..., None], (238, 246, 255), (8, 10, 12)).astype(np.uint8))
 
 
@@ -114,7 +115,17 @@ def oled(out):
         if number % 4 == 0 or number in moments:
             frame = board.draw(ts)
         if number in moments:
-            save_oled(frame, out / f"{moments[number]}.png")
+            save_oled(pixels(frame), out / f"{moments[number]}.png")
+
+
+def lora(out):
+    with tempfile.TemporaryDirectory() as made:
+        subprocess.run(
+            ["make", "test-firmware"], cwd=ROOT, env=os.environ | {"LAB_SCREENS": made}, check=True
+        )
+        bits = Path(made, "lora-match.pbm").read_text().split()[3:]
+    rows = [[int(bit) for bit in bits[at : at + 128]] for at in range(0, len(bits), 128)]
+    save_oled(rows, out / "oled-lora.png")
 
 
 SIZES = {"console": (1180, 680), "pocket": (480, 270), "phone": (375, 812)}
@@ -155,6 +166,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     oled(args.output)
+    lora(args.output)
     with tempfile.NamedTemporaryFile("w", suffix=".json") as plan:
         json.dump(list(shots(args.output)), plan)
         plan.flush()

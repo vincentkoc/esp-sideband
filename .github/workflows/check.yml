@@ -42,7 +42,9 @@ jobs:
           installed/bin/esp-sideband adsb-demo demo.cap20
           installed/bin/esp-sideband adsb-iq demo.cap20 | grep '"crc": "ok"'
       - name: Test Rust and verify both Nordic images
-        run: make toolchain test-firmware firmware firmware-lora
+        run: |
+          sudo apt-get install -yq gcc-arm-none-eabi libnewlib-arm-none-eabi
+          make toolchain test-firmware firmware firmware-lora
   c6-firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 20
