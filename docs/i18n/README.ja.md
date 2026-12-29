@@ -23,9 +23,9 @@ python -m pip install .
 esp-sideband serve --demo --port 8765
 ```
 
-[Wi-Fi のチャネル状態情報（CSI）画面](http://127.0.0.1:8765/?band=csi)を開きます。キャリブレーションには約 11 秒かかります。白い線がオレンジ色のしきい値を超えると、表示が **QUIET** から **MOTION** に切り替わる様子を確認してください。**M** キーを押すと、その変化にマークを付けられます。
+[Wi-Fi のチャネル状態情報（CSI）画面](http://127.0.0.1:8765/?band=csi)を開きます。キャリブレーションには約 11 秒かかります。曲線が中央の点線を超えてオレンジ色になり、表示が **QUIET** から **MOTION** に切り替わる様子を確認してください。**M** キーを押すと、その変化にマークを付けられます。
 
-![Wi-Fi の変化をシミュレートした画面。ヒートマップの明るい帯と白い線の立ち上がりが重なっている](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/csi-demo.png)
+![Wi-Fi の変化をシミュレートした画面。曲線が中央の線を超えてオレンジ色になり、下のヒートマップが明るくなっている](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/screens/console-csi.png)
 
 **Ctrl-C** でサーバーを停止します。ポート `8765` が使用中の場合は、`--port` で別のポートを指定し、URL のポート番号も合わせて変更してください。
 
@@ -65,23 +65,23 @@ esp-sideband adsb-iq build/frame.cap20
 | ADS-B と AIS のメッセージを数える | dump1090 や rtl_ais などの外部デコーダーが出力するテキスト | [航空・海上のデータフィード](https://github.com/vincentkoc/esp-sideband/blob/main/docs/airsea.md) |
 | 実験用の固定 915 MHz パケットを検出する | SX1262 を外付けした XIAO nRF52840 Sense | [Nordic 向けファームウェア](#nordic-向けファームウェア) |
 
-C6 用の 2 つのイメージは、それぞれ異なるプロトコルを使います。一度に使うイメージは 1 つだけ選んでください。macOS でシリアルポートを検出して実機の C6 を操作するには、`python -m pip install '.[usb]'` で必要なパッケージをインストールし、`esp-sideband probe` を実行します。候補となるシリアルポートと SPI デバイスのパスが一覧表示されますが、デバイスは開きません。選択する前に、実際に接続されているボードを確認してください。Linux でローカルの CC1101 にアクセスするには、`python -m pip install '.[spi]'` で必要なパッケージをインストールします。
+パッシブ CSI イメージは、[小型 OLED ディスプレイ](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md#optional-oled)に **QUIET** または **MOTION** を表示でき、コンピューターなしでも使えます。C6 用の 2 つのイメージは、それぞれ異なるプロトコルを使います。一度に使うイメージは 1 つだけ選んでください。macOS でシリアルポートを検出して実機の C6 を操作するには、`python -m pip install '.[usb]'` で必要なパッケージをインストールし、`esp-sideband probe` を実行します。候補となるシリアルポートと SPI デバイスのパスが一覧表示されますが、デバイスは開きません。選択する前に、実際に接続されているボードを確認してください。Linux でローカルの CC1101 にアクセスするには、`python -m pip install '.[spi]'` で必要なパッケージをインストールします。
 
 ## セッションを保存する
 
-コンソールでは **1–5** で周波数帯を切り替え、**R** で設定済みのスキャンを要求し、**M** でマークを追加します。**0** でメニューを開き、**Export session** を選択してから、デモを停止します。概要をもう一度開くには、仮想環境を有効にした状態で、ダウンロードしたファイルがあるディレクトリから次のコマンドを実行します。
+コンソールでは **H** でスタートページを開き、**1–5** で周波数帯を切り替え、**R** で設定済みのスキャンを要求し、**M** でマークを追加します。**0** でメニューを開き、**SAVE SESSION** を選択してから、デモを停止します。概要をもう一度開くには、仮想環境を有効にした状態で、ダウンロードしたファイルがあるディレクトリから次のコマンドを実行します。
 
 ```sh
 esp-sideband serve --bundle esp-sideband.bundle.json
 ```
 
-バンドルに保存されるのはセッションの概要で、波形の記録ではありません。ベースラインと活動時のエネルギーレポート、直近の 1 GHz 未満の帯域のスキャン結果、航空・海上メッセージの件数、マークなどが含まれる場合があります。レーダー画面ではメッセージを種類別にまとめ、説明用の仮の位置に表示します。航空機や船舶を追跡するものではありません。バンドルには生の CSI データ、USB デバイスの識別情報、イベントフィードの全履歴は含まれません。マークのラベルは含まれるので、個人を特定できる情報はラベルに入れないでください。
+バンドルに保存されるのはセッションの概要で、波形の記録ではありません。ベースラインと活動時のエネルギーレポート、直近の 1 GHz 未満の帯域のスキャン結果、航空・海上メッセージの件数、マークなどが含まれる場合があります。Air-Sea ページではメッセージの件数を種類別に表示します。航空機や船舶を追跡するものではありません。バンドルには生の CSI データ、USB デバイスの識別情報、イベントフィードの全履歴は含まれません。マークのラベルは含まれるので、個人を特定できる情報はラベルに入れないでください。
 
 **コンソールは localhost でのみ利用できる状態にしてください。** サーバーはデフォルトでループバックアドレスを使います。コンソールにアクセスできる人は誰でも、状態を確認し、設定済みの操作を実行できます。生の CSI データを含む CSV ファイル、デバイスのバインディング情報、USB デバイスの一覧、受信機のログ、フラッシュメモリのバックアップは非公開にしてください。C6 の CSV ファイルにはリンクの MAC アドレスが含まれます。
 
 ## Nordic 向けファームウェア
 
-`make firmware` は USB 制御用イメージをビルドします。`make firmware-lora` はこれに、32 MHz の水晶振動子を搭載し、DIO2 で RF スイッチを制御するモジュール向けの固定 SX1262 受信プロファイルを追加します。[ピン配置](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs)と[受信プロファイル](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs)はイメージに組み込まれます。どちらのターゲットも、ARM アプリケーション用のスロットを確認してから ELF ファイルを `build/firmware/` にコピーします。
+`make firmware` は USB 制御用イメージをビルドします。`make firmware-lora` はこれに、32 MHz の水晶振動子を搭載し、DIO2 で RF スイッチを制御するモジュール向けの固定 SX1262 受信プロファイルを追加します。[ピン配置](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs)と[受信プロファイル](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs)はイメージに組み込まれます。どちらのターゲットも、ARM アプリケーション用のスロットを確認してから ELF ファイルを `build/firmware/` にコピーします。LoRa イメージは、任意で接続した SSD1306 ディスプレイ（128 × 64、SDA は D4、SCL は D5）に結果を表示できます。ビルドには newlib 付きの `arm-none-eabi-gcc` が必要です。
 
 ### macOS でボードを確認する
 

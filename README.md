@@ -23,9 +23,9 @@ python -m pip install .
 esp-sideband serve --demo --port 8765
 ```
 
-Open the [Wi-Fi channel state information (CSI) view](http://127.0.0.1:8765/?band=csi). Allow about 11 seconds for calibration. Watch for the white line to cross the orange threshold as the display switches from **QUIET** to **MOTION**. Press **M** to mark a burst.
+Open the [Wi-Fi channel state information (CSI) view](http://127.0.0.1:8765/?band=csi). Allow about 11 seconds for calibration. Watch for the curve to cross the middle dotted line and turn orange as the display switches from **QUIET** to **MOTION**. Press **M** to mark a burst.
 
-![Simulated Wi-Fi activity: a bright band in the heatmap lines up with a rise in the white trace](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/csi-demo.png)
+![Simulated Wi-Fi activity: the curve rises above the middle line and turns orange as the heatmap below it lights up](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/screens/console-csi.png)
 
 Stop the server with **Ctrl-C**. If port `8765` is busy, choose another with `--port` and change the URL to match.
 
@@ -37,7 +37,9 @@ For a terminal view, leave the server running and use a second terminal in the s
 .venv/bin/esp-sideband tui --url http://127.0.0.1:8765 --band csi
 ```
 
-For a separate browser window, run `esp-sideband app --demo --band csi`. Add `--pocket` for 480 × 270. The launcher keeps the server running until Ctrl-C, even when an existing browser takes the window.
+For a separate browser window, run `esp-sideband app --demo`. It opens on the start page, which gives one answer per receiver. Add `--band csi` to go straight to Wi-Fi motion. Add `--pocket` for 480 × 270. The launcher keeps the server running until Ctrl-C, even when an existing browser takes the window.
+
+![Start page with simulated signals: the quietest 2.4 GHz channel, the strongest 433 MHz signal and whether anything is moving](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/screens/console-all.png)
 
 ### Make a test signal
 
@@ -67,17 +69,17 @@ Choose the measurement first. The Python tools handle analysis and plotting. Eac
 | Count ADS-B and AIS messages | Text from an external decoder such as dump1090 or rtl_ais | [Air and sea feeds](https://github.com/vincentkoc/esp-sideband/blob/main/docs/airsea.md) |
 | Check for a fixed 915 MHz lab packet | XIAO nRF52840 Sense with an external SX1262 | [Nordic firmware](#nordic-firmware) |
 
-The two C6 images use different protocols. Choose one image at a time. For serial discovery and live C6 commands on macOS, install `python -m pip install '.[usb]'` and run `esp-sideband probe`. The inventory lists candidate serial ports and SPI device paths without opening them. Verify the physical board before selecting it. For local CC1101 access on Linux, install `python -m pip install '.[spi]'`.
+The passive CSI image can also show **QUIET** or **MOTION** on a [small OLED display](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md#optional-oled), without a computer. The two C6 images use different protocols. Choose one image at a time. For serial discovery and live C6 commands on macOS, install `python -m pip install '.[usb]'` and run `esp-sideband probe`. The inventory lists candidate serial ports and SPI device paths without opening them. Verify the physical board before selecting it. For local CC1101 access on Linux, install `python -m pip install '.[spi]'`.
 
 ## Save a session
 
-In the console, press **1–5** to switch bands, **R** to request a configured scan, **M** to add a mark and **0** to open the menu. Choose **Export session**, then stop the demo. In the activated environment, run this from the directory containing the download to reopen the summary:
+In the console, press **H** for the start page, **1–5** to switch bands, **R** to request a configured scan, **M** to add a mark and **0** to open the menu. Choose **SAVE SESSION**, then stop the demo. In the activated environment, run this from the directory containing the download to reopen the summary:
 
 ```sh
 esp-sideband serve --bundle esp-sideband.bundle.json
 ```
 
-A bundle is a summary, not a recording of the waveform. It can include baseline and active energy reports, the latest sub-GHz scan, air and sea message counts, and marks. The radar groups message types into illustrative positions. It does not track aircraft or ships. Raw CSI, USB identity data and the full event feed stay out of the bundle. Mark labels are included, so keep them anonymous.
+A bundle is a summary, not a recording of the waveform. It can include baseline and active energy reports, the latest sub-GHz scan, air and sea message counts, and marks. The Air-Sea page counts messages by type. It does not track aircraft or ships. Raw CSI, USB identity data and the full event feed stay out of the bundle. Mark labels are included, so keep them anonymous.
 
 **Keep the console on localhost.** The server defaults to loopback. Anyone with access to the console can view its state and trigger configured actions. Keep raw CSI CSV, device bindings, USB inventory, receiver logs and flash backups private. The C6 CSV includes link MAC addresses.
 
@@ -102,14 +104,16 @@ python -m esp_sideband device caps --binding "$BINDING" --port "$PORT"
 
 ## Build and test
 
-Start in a clean checkout with the virtual environment active. The install and toolchain steps download dependencies. The Rust targets need rustup. The ESP32-C6 build uses [ESP-IDF in Docker](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md).
+Start in a clean checkout with the virtual environment active. The install and toolchain steps download dependencies. The Rust targets need rustup, and `firmware-lora` also needs an Arm C compiler. The screen tests need Node.js and a C compiler. The ESP32-C6 build uses [ESP-IDF in Docker](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md).
 
 ```sh
 python -m pip install '.[dev]'
-make check-python test-host
+make check-python test-host test-ui test-c6
 make toolchain
 make test-firmware firmware firmware-lora
 make dist
 ```
+
+The console and both displays are drawn with [Halfpane](https://github.com/vincentkoc/halfpane). `make ui` rebuilds the console's screens and needs clang with WebAssembly support. `make screenshots` redraws the pictures in `docs/screens/` from simulated signals.
 
 `make dist` builds the source archive and Python wheel in `dist/`. The source archive includes the firmware projects, tests, guides and macOS helper source. The wheel contains the Python tools. These commands do not publish packages or flash hardware.
