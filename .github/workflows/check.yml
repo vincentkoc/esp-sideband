@@ -45,6 +45,12 @@ jobs:
         run: |
           sudo apt-get install -yq gcc-arm-none-eabi libnewlib-arm-none-eabi
           make toolchain test-firmware firmware firmware-lora
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nordic-firmware
+          path: build/firmware/*.elf
+          if-no-files-found: error
+          retention-days: 7
   c6-firmware:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -60,3 +66,11 @@ jobs:
           cd firmware-c6-csi
           idf.py set-target esp32c6
           idf.py build
+          cd build
+          esptool.py --chip esp32c6 merge_bin -o esp-sideband-c6-csi-merged.bin --fill-flash-size 4MB @flash_args
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: c6-firmware
+          path: firmware-c6-csi/build/esp-sideband-c6-csi-merged.bin
+          if-no-files-found: error
+          retention-days: 7
