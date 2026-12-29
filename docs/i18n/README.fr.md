@@ -23,9 +23,9 @@ python -m pip install .
 esp-sideband serve --demo --port 8765
 ```
 
-Ouvrez la [vue des informations sur l’état du canal Wi-Fi (CSI)](http://127.0.0.1:8765/?band=csi). Comptez environ 11 secondes pour l’étalonnage. Observez la courbe blanche franchir le seuil orange au moment où l’indicateur passe de **QUIET** à **MOTION**. Appuyez sur **M** pour marquer un pic d’activité.
+Ouvrez la [vue des informations sur l’état du canal Wi-Fi (CSI)](http://127.0.0.1:8765/?band=csi). Comptez environ 11 secondes pour l’étalonnage. Observez la courbe franchir la ligne pointillée du milieu et devenir orange au moment où l’indicateur passe de **QUIET** à **MOTION**. Appuyez sur **M** pour marquer un pic d’activité.
 
-![Activité Wi-Fi simulée : une bande lumineuse sur la carte de chaleur coïncide avec une montée de la courbe blanche](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/csi-demo.png)
+![Activité Wi-Fi simulée : la courbe dépasse la ligne du milieu et devient orange tandis que la carte de chaleur s’illumine en dessous](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/screens/console-csi.png)
 
 Arrêtez le serveur avec **Ctrl-C**. Si le port `8765` est occupé, choisissez-en un autre avec `--port` et modifiez l’URL en conséquence.
 
@@ -65,23 +65,23 @@ Décidez d’abord de ce que vous voulez mesurer. Les outils Python se chargent 
 | Compter les messages ADS-B et AIS | Sortie texte d’un décodeur externe comme dump1090 ou rtl_ais | [Flux de données aériennes et maritimes](https://github.com/vincentkoc/esp-sideband/blob/main/docs/airsea.md) |
 | Vérifier la réception d’un paquet de laboratoire prédéfini à 915 MHz | XIAO nRF52840 Sense avec un SX1262 externe | [Micrologiciel pour Nordic](#micrologiciel-pour-nordic) |
 
-Les deux images pour le C6 utilisent des protocoles différents. Choisissez une seule image à la fois. Pour détecter les ports série et envoyer des commandes en direct au C6 sous macOS, installez les dépendances avec `python -m pip install '.[usb]'`, puis exécutez `esp-sideband probe`. L’inventaire répertorie les ports série possibles et les chemins des périphériques SPI sans les ouvrir. Vérifiez la carte physique avant de la sélectionner. Pour accéder au CC1101 en local sous Linux, installez les dépendances avec `python -m pip install '.[spi]'`.
+L’image de capture CSI passive peut aussi afficher **QUIET** ou **MOTION** sur un [petit écran OLED](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md#optional-oled), sans ordinateur. Les deux images pour le C6 utilisent des protocoles différents. Choisissez une seule image à la fois. Pour détecter les ports série et envoyer des commandes en direct au C6 sous macOS, installez les dépendances avec `python -m pip install '.[usb]'`, puis exécutez `esp-sideband probe`. L’inventaire répertorie les ports série possibles et les chemins des périphériques SPI sans les ouvrir. Vérifiez la carte physique avant de la sélectionner. Pour accéder au CC1101 en local sous Linux, installez les dépendances avec `python -m pip install '.[spi]'`.
 
 ## Enregistrez une session
 
-Dans la console, appuyez sur **1–5** pour changer de bande, sur **R** pour demander un balayage configuré, sur **M** pour ajouter un repère et sur **0** pour ouvrir le menu. Sélectionnez **Export session**, puis arrêtez la démo. Pour rouvrir le résumé, une fois l’environnement activé, exécutez la commande suivante depuis le répertoire qui contient le fichier téléchargé :
+Dans la console, appuyez sur **H** pour afficher la page d’accueil, sur **1–5** pour changer de bande, sur **R** pour demander un balayage configuré, sur **M** pour ajouter un repère et sur **0** pour ouvrir le menu. Sélectionnez **SAVE SESSION**, puis arrêtez la démo. Pour rouvrir le résumé, une fois l’environnement activé, exécutez la commande suivante depuis le répertoire qui contient le fichier téléchargé :
 
 ```sh
 esp-sideband serve --bundle esp-sideband.bundle.json
 ```
 
-Le fichier de session est un résumé, pas un enregistrement de la forme d’onde. Il peut contenir des rapports sur l’énergie de référence et l’énergie mesurée en période d’activité, le dernier balayage sous 1 GHz, le décompte des messages aériens et maritimes ainsi que les repères. Le radar regroupe les messages par type et attribue à chaque groupe une position purement illustrative. Il ne suit ni les avions ni les navires. Le fichier ne contient ni les données CSI brutes, ni les données d’identification USB, ni le flux complet des événements. En revanche, il inclut les libellés des repères : veillez à ce qu’ils restent anonymes.
+Le fichier de session est un résumé, pas un enregistrement de la forme d’onde. Il peut contenir des rapports sur l’énergie de référence et l’énergie mesurée en période d’activité, le dernier balayage sous 1 GHz, le décompte des messages aériens et maritimes ainsi que les repères. La page « Air-Sea » compte les messages par type. Elle ne suit ni les avions ni les navires. Le fichier ne contient ni les données CSI brutes, ni les données d’identification USB, ni le flux complet des événements. En revanche, il inclut les libellés des repères : veillez à ce qu’ils restent anonymes.
 
 **Gardez la console sur localhost.** Par défaut, le serveur écoute sur l’interface de bouclage. Toute personne ayant accès à la console peut consulter son état et déclencher les actions configurées. Gardez confidentiels les fichiers CSV de données CSI brutes, les associations de périphériques, l’inventaire USB, les journaux du récepteur et les sauvegardes de la mémoire flash. Le fichier CSV du C6 contient les adresses MAC de la liaison.
 
 ## Micrologiciel pour Nordic
 
-`make firmware` compile l’image de contrôle par USB. `make firmware-lora` ajoute le profil de réception fixe du SX1262 pour un module équipé d’un quartz de 32 MHz et d’une commutation RF pilotée par DIO2. L’[affectation des broches](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs) et le [profil de réception](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs) sont intégrés à l’image à la compilation. Les deux cibles vérifient l’emplacement réservé à l’application ARM avant de copier le fichier ELF dans `build/firmware/`.
+`make firmware` compile l’image de contrôle par USB. `make firmware-lora` ajoute le profil de réception fixe du SX1262 pour un module équipé d’un quartz de 32 MHz et d’une commutation RF pilotée par DIO2. L’[affectation des broches](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs) et le [profil de réception](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs) sont intégrés à l’image à la compilation. Les deux cibles vérifient l’emplacement réservé à l’application ARM avant de copier le fichier ELF dans `build/firmware/`. L’image LoRa peut afficher les résultats sur un écran SSD1306 facultatif (128 × 64, SDA sur D4, SCL sur D5). Sa compilation nécessite `arm-none-eabi-gcc` avec newlib.
 
 ### Vérifiez la carte sous macOS
 

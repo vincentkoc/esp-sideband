@@ -23,9 +23,9 @@ python -m pip install .
 esp-sideband serve --demo --port 8765
 ```
 
-打开 [Wi-Fi 信道状态信息（CSI）视图](http://127.0.0.1:8765/?band=csi)。校准大约需要 11 秒。留意白色曲线越过橙色阈值线的瞬间，显示状态会从 **QUIET** 切换到 **MOTION**。按 **M** 可标记一次突发活动。
+打开 [Wi-Fi 信道状态信息（CSI）视图](http://127.0.0.1:8765/?band=csi)。校准大约需要 11 秒。留意曲线越过中间虚线并变为橙色的瞬间，显示状态会从 **QUIET** 切换到 **MOTION**。按 **M** 可标记一次突发活动。
 
-![模拟的 Wi-Fi 活动：热力图上的亮带与白色曲线的上升段相对应](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/csi-demo.png)
+![模拟的 Wi-Fi 活动：曲线越过中间线并变为橙色，下方的热力图同时变亮](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/screens/console-csi.png)
 
 按 **Ctrl-C** 停止服务器。如果端口 `8765` 已被占用，请用 `--port` 指定其他端口，并相应修改网址。
 
@@ -65,23 +65,23 @@ esp-sideband adsb-iq build/frame.cap20
 | 统计 ADS-B 和 AIS 消息数量 | 由 dump1090、rtl_ais 等外部解码器输出的文本 | [航空与航海数据流](https://github.com/vincentkoc/esp-sideband/blob/main/docs/airsea.md) |
 | 检测实验室用的固定 915 MHz 数据包 | 外接 SX1262 的 XIAO nRF52840 Sense | [Nordic 固件](#nordic-固件) |
 
-两种 C6 固件镜像使用不同的协议，每次只选一种。在 macOS 上，若要查找串口设备并实时操作 C6，请先运行 `python -m pip install '.[usb]'` 安装依赖，再运行 `esp-sideband probe`。该命令会列出候选串口和 SPI 设备路径，但不会打开这些设备。选择前，请核对实际连接的开发板。在 Linux 上，若要访问本机连接的 CC1101，请运行 `python -m pip install '.[spi]'` 安装依赖。
+被动 CSI 镜像还可以脱离电脑，在[小型 OLED 显示屏](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md#optional-oled)上显示 **QUIET** 或 **MOTION**。两种 C6 固件镜像使用不同的协议，每次只选一种。在 macOS 上，若要查找串口设备并实时操作 C6，请先运行 `python -m pip install '.[usb]'` 安装依赖，再运行 `esp-sideband probe`。该命令会列出候选串口和 SPI 设备路径，但不会打开这些设备。选择前，请核对实际连接的开发板。在 Linux 上，若要访问本机连接的 CC1101，请运行 `python -m pip install '.[spi]'` 安装依赖。
 
 ## 保存会话
 
-在控制台中，按 **1–5** 切换频段，按 **R** 请求按预设配置扫描，按 **M** 添加标记，按 **0** 打开菜单。选择 **Export session**，然后停止演示。确保虚拟环境已激活，在下载文件所在的目录中运行以下命令，即可重新打开会话摘要：
+在控制台中，按 **H** 打开起始页，按 **1–5** 切换频段，按 **R** 请求按预设配置扫描，按 **M** 添加标记，按 **0** 打开菜单。选择 **SAVE SESSION**，然后停止演示。确保虚拟环境已激活，在下载文件所在的目录中运行以下命令，即可重新打开会话摘要：
 
 ```sh
 esp-sideband serve --bundle esp-sideband.bundle.json
 ```
 
-会话包保存的是摘要，不是波形记录。它可以包含基线和活动期间的能量报告、最近一次 1 GHz 以下频段的扫描结果、航空和航海消息计数，以及标记。雷达图按消息类型分组，图中的位置仅用于示意，并不追踪飞机或船舶。会话包不包含原始 CSI、USB 设备标识数据或完整的事件流，但会包含标记标签，因此请勿在标签中写入可识别个人身份的信息。
+会话包保存的是摘要，不是波形记录。它可以包含基线和活动期间的能量报告、最近一次 1 GHz 以下频段的扫描结果、航空和航海消息计数，以及标记。Air-Sea 页面按类型统计消息数量，并不追踪飞机或船舶。会话包不包含原始 CSI、USB 设备标识数据或完整的事件流，但会包含标记标签，因此请勿在标签中写入可识别个人身份的信息。
 
 **请仅在 localhost 上开放控制台。** 服务器默认监听回环地址。任何能访问控制台的人都可以查看其状态并触发已配置的操作。请勿公开原始 CSI CSV 文件、设备绑定信息、USB 设备清单、接收机日志或闪存备份。C6 导出的 CSV 文件中包含链路的 MAC 地址。
 
 ## Nordic 固件
 
-`make firmware` 用于构建 USB 控制固件镜像。`make firmware-lora` 还会加入固定的 SX1262 接收配置，适用于配备 32 MHz 晶振并通过 DIO2 控制射频开关的模块。[引脚分配](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs)和[接收配置](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs)都会编译到镜像中。两个构建目标都会先检查 ARM 应用程序槽位，再将 ELF 文件复制到 `build/firmware/`。
+`make firmware` 用于构建 USB 控制固件镜像。`make firmware-lora` 还会加入固定的 SX1262 接收配置，适用于配备 32 MHz 晶振并通过 DIO2 控制射频开关的模块。[引脚分配](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs)和[接收配置](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs)都会编译到镜像中。两个构建目标都会先检查 ARM 应用程序槽位，再将 ELF 文件复制到 `build/firmware/`。LoRa 镜像可以在可选的 SSD1306 显示屏（128 × 64，SDA 接 D4，SCL 接 D5）上显示结果。构建时需要带有 newlib 的 `arm-none-eabi-gcc`。
 
 ### 在 macOS 上核验开发板
 

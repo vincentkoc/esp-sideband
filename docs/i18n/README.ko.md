@@ -23,9 +23,9 @@ python -m pip install .
 esp-sideband serve --demo --port 8765
 ```
 
-[Wi-Fi 채널 상태 정보(CSI) 화면](http://127.0.0.1:8765/?band=csi)을 여세요. 보정에는 약 11초가 걸립니다. 흰색 선이 주황색 임계선을 넘고 표시가 **QUIET**에서 **MOTION**으로 바뀌는지 확인하세요. **M**을 눌러 해당 구간에 표시를 남길 수 있습니다.
+[Wi-Fi 채널 상태 정보(CSI) 화면](http://127.0.0.1:8765/?band=csi)을 여세요. 보정에는 약 11초가 걸립니다. 곡선이 가운데 점선을 넘어 주황색으로 바뀌고 표시가 **QUIET**에서 **MOTION**으로 바뀌는지 확인하세요. **M**을 눌러 해당 구간에 표시를 남길 수 있습니다.
 
-![모의 Wi-Fi 신호: 히트맵이 밝아지는 구간에서 흰색 그래프가 올라간다](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/csi-demo.png)
+![모의 Wi-Fi 신호: 곡선이 가운데 선을 넘어 주황색으로 바뀌고 아래 히트맵이 밝아진다](https://raw.githubusercontent.com/vincentkoc/esp-sideband/main/docs/screens/console-csi.png)
 
 서버를 종료하려면 **Ctrl-C**를 누르세요. `8765` 포트가 사용 중이면 `--port`로 다른 포트를 지정하고 URL도 바꾸세요.
 
@@ -65,23 +65,23 @@ esp-sideband adsb-iq build/frame.cap20
 | ADS-B 및 AIS 메시지 수 집계 | dump1090 또는 rtl_ais 같은 외부 디코더의 텍스트 출력 | [항공 및 해상 데이터](https://github.com/vincentkoc/esp-sideband/blob/main/docs/airsea.md) |
 | 915 MHz 실험용 고정 패킷 수신 확인 | 외부 SX1262를 연결한 XIAO nRF52840 Sense | [Nordic 펌웨어](#nordic-펌웨어) |
 
-두 C6 이미지는 서로 다른 프로토콜을 사용하므로 한 번에 하나만 사용하세요. macOS에서 직렬 포트를 찾고 C6에 실시간 명령을 보내려면 `python -m pip install '.[usb]'`로 설치한 뒤 `esp-sideband probe`를 실행하세요. 이 명령은 직렬 포트 후보와 SPI 장치 경로를 열지 않고 목록만 보여 줍니다. 선택하기 전에 실제 보드를 확인하세요. Linux에서 로컬 CC1101에 접근하려면 `python -m pip install '.[spi]'`를 실행하세요.
+패시브 CSI 이미지는 컴퓨터 없이 [소형 OLED 디스플레이](https://github.com/vincentkoc/esp-sideband/blob/main/firmware-c6-csi/README.md#optional-oled)에 **QUIET** 또는 **MOTION**을 표시할 수도 있습니다. 두 C6 이미지는 서로 다른 프로토콜을 사용하므로 한 번에 하나만 사용하세요. macOS에서 직렬 포트를 찾고 C6에 실시간 명령을 보내려면 `python -m pip install '.[usb]'`로 설치한 뒤 `esp-sideband probe`를 실행하세요. 이 명령은 직렬 포트 후보와 SPI 장치 경로를 열지 않고 목록만 보여 줍니다. 선택하기 전에 실제 보드를 확인하세요. Linux에서 로컬 CC1101에 접근하려면 `python -m pip install '.[spi]'`를 실행하세요.
 
 ## 세션 저장
 
-콘솔에서 **1–5**로 대역을 전환하고, **R**로 미리 설정한 스캔을 요청하고, **M**으로 표시를 추가합니다. **0**으로 메뉴를 열고 **Export session**을 선택한 뒤 데모를 종료하세요. 가상 환경을 활성화한 상태에서 다운로드한 파일이 있는 디렉터리로 이동해 다음 명령으로 요약을 다시 여세요.
+콘솔에서 **H**로 시작 페이지를 열고, **1–5**로 대역을 전환하고, **R**로 미리 설정한 스캔을 요청하고, **M**으로 표시를 추가합니다. **0**으로 메뉴를 열고 **SAVE SESSION**을 선택한 뒤 데모를 종료하세요. 가상 환경을 활성화한 상태에서 다운로드한 파일이 있는 디렉터리로 이동해 다음 명령으로 요약을 다시 여세요.
 
 ```sh
 esp-sideband serve --bundle esp-sideband.bundle.json
 ```
 
-번들은 파형 기록이 아니라 세션 요약입니다. 기준 상태와 활동 상태의 에너지 보고서, 최근 1 GHz 미만 대역 스캔, 항공 및 해상 메시지 수와 표시를 담을 수 있습니다. 레이더 화면은 메시지 유형별로 예시 위치를 보여 줄 뿐, 항공기나 선박을 추적하지 않습니다. 원시 CSI, USB 식별 정보와 전체 이벤트 내역은 번들에 포함되지 않습니다. 표시의 이름은 저장되므로 신원을 알 수 있는 내용을 넣지 마세요.
+번들은 파형 기록이 아니라 세션 요약입니다. 기준 상태와 활동 상태의 에너지 보고서, 최근 1 GHz 미만 대역 스캔, 항공 및 해상 메시지 수와 표시를 담을 수 있습니다. Air-Sea 페이지는 메시지 수를 유형별로 보여 줄 뿐, 항공기나 선박을 추적하지 않습니다. 원시 CSI, USB 식별 정보와 전체 이벤트 내역은 번들에 포함되지 않습니다. 표시의 이름은 저장되므로 신원을 알 수 있는 내용을 넣지 마세요.
 
 **콘솔은 localhost에서만 사용하세요.** 기본 설정은 루프백입니다. 콘솔에 접근할 수 있는 사람은 누구나 상태를 보고 설정된 동작을 실행할 수 있습니다. 원시 CSI CSV, 장치 바인딩, USB 목록, 수신기 로그와 플래시 백업을 공개하지 마세요. C6의 CSV에는 링크의 MAC 주소가 포함됩니다.
 
 ## Nordic 펌웨어
 
-`make firmware`는 USB 제어 이미지를 빌드합니다. `make firmware-lora`는 32 MHz 수정 발진자와 DIO2 RF 스위칭을 사용하는 모듈용 고정 SX1262 수신 프로필을 추가합니다. [핀 배치](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs)와 [수신 프로필](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs)은 이미지에 컴파일됩니다. 두 빌드 대상 모두 ARM 애플리케이션 슬롯을 확인한 뒤 ELF를 `build/firmware/`에 복사합니다.
+`make firmware`는 USB 제어 이미지를 빌드합니다. `make firmware-lora`는 32 MHz 수정 발진자와 DIO2 RF 스위칭을 사용하는 모듈용 고정 SX1262 수신 프로필을 추가합니다. [핀 배치](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/sx1262_board.rs)와 [수신 프로필](https://github.com/vincentkoc/esp-sideband/blob/main/firmware/src/lora.rs)은 이미지에 컴파일됩니다. 두 빌드 대상 모두 ARM 애플리케이션 슬롯을 확인한 뒤 ELF를 `build/firmware/`에 복사합니다. LoRa 이미지는 선택 사항인 SSD1306 디스플레이(128 × 64, SDA는 D4, SCL은 D5)에 결과를 표시할 수 있습니다. 빌드하려면 newlib이 포함된 `arm-none-eabi-gcc`가 필요합니다.
 
 ### macOS에서 보드 확인
 
