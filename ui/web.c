@@ -101,29 +101,31 @@ EXPORT(touch) void touch(int x, int y, int down) {
   hp_touch(&ui, x, y, down != 0);
 }
 
-EXPORT(band) int band(void) { return console.band; }
+EXPORT(page) int page(void) { return console.page; }
+EXPORT(tune) int tune(void) { return console.tune; }
 EXPORT(theme) int theme(void) { return console.theme; }
 EXPORT(sound) int sound(void) { return console.sound; }
 EXPORT(menu) int menu(void) { return console.menu; }
-EXPORT(set_band) void set_band(int b) { console.band = row(b, SB_BANDS); }
+EXPORT(set_page) void set_page(int p) { console.page = row(p, SB_PAGES); }
 EXPORT(set_sound) void set_sound(int on) { console.sound = on != 0; }
 EXPORT(set_menu) void set_menu(int on) { console.menu = on != 0; }
 EXPORT(set_compare) void set_compare(int on) { console.energy.compare = on != 0; }
 EXPORT(compare) int compare(void) { return console.energy.compare; }
 
 EXPORT(move_cursor) int move_cursor(int by) {
-  int32_t *at = console.band == SB_ENERGY ? &console.energy.at : console.band == SB_SUBG ? &console.subg.at : NULL;
-  int32_t n = console.band == SB_ENERGY ? console.energy.n : console.band == SB_SUBG ? console.subg.n : 0;
+  int32_t *at = console.page == SB_ENERGY ? &console.energy.at : console.page == SB_SUBG ? &console.subg.at : NULL;
+  int32_t n = console.page == SB_ENERGY ? console.energy.n : console.page == SB_SUBG ? console.subg.n : 0;
   if (!at || !n) return 0;
   *at = row(*at + by, n);
   return 1;
 }
 
-EXPORT(set_header) void set_header(int scan, int sweep, int marks) {
+EXPORT(set_header) void set_header(int scan, int sweep, int marks, int tunable) {
   copy(console.source, sizeof console.source);
   console.scan = scan;
   console.sweep = sweep;
   console.marks = marks;
+  console.tunable = tunable != 0;
 }
 
 EXPORT(set_line) void set_line(int i, int n) {
@@ -164,6 +166,8 @@ EXPORT(set_subg) void set_subg(int n, int floor, int live, int sweeps, int at) {
   g->sweeps = row(sweeps, SB_SWEEPS + 1);
   if (g->n != before) g->at = at;
 }
+EXPORT(set_peaks) void set_peaks(int n) { console.subg.peaks = row(n, SB_PEAKS + 1); }
+EXPORT(set_peak) void set_peak(int i, int at) { console.subg.strongest[row(i, SB_PEAKS)] = row(at, SB_STEPS); }
 EXPORT(set_step) void set_step(int i, int khz, int peak, int median) {
   i = row(i, SB_STEPS);
   console.subg.khz[i] = khz;
@@ -177,8 +181,9 @@ EXPORT(set_sweep) void set_sweep(int sweep, int i, float above_floor) {
 }
 
 EXPORT(set_csi) void set_csi(int phase, int channel, int rate10, int score, int limit, int events, int cadence, int motion,
-                             int calibrated) {
+                             int calibrated, int quiet_ms) {
   sb_csi *c = &console.csi;
+  if (channel != c->channel) console.tune = channel;
   c->phase = (sb_phase)row(phase, SB_WATCHING + 1);
   c->channel = channel;
   c->packets_per_s10 = rate10;
@@ -188,16 +193,17 @@ EXPORT(set_csi) void set_csi(int phase, int channel, int rate10, int score, int 
   c->cadence = cadence;
   c->motion = motion != 0;
   c->calibrated_percent = calibrated;
+  c->quiet_ms = quiet_ms;
 }
 EXPORT(set_csi_counts) void set_csi_counts(int cols, int scores, int marks) {
   sb_csi *c = &console.csi;
-  if (cols != c->cols) memset(c->heat, 0, sizeof c->heat);
-  c->cols = row(cols, SB_COLS + 1);
+  if (cols != console.cols) memset(console.heat, 0, sizeof console.heat);
+  console.cols = row(cols, SB_COLS + 1);
   c->scores = row(scores, SB_COLS + 1);
   c->marks = row(marks, SB_TARGETS + 1);
 }
 EXPORT(set_cell) void set_cell(int col, int subcarrier, float change) {
-  console.csi.heat[row(subcarrier, SB_SUBCARRIERS)][row(SB_COLS - console.csi.cols + col, SB_COLS)] = sb_heat(change);
+  console.heat[row(subcarrier, SB_SUBCARRIERS)][row(SB_COLS - console.cols + col, SB_COLS)] = sb_heat(change);
 }
 EXPORT(set_score) void set_score(int i, int ms, int score, int moving) {
   i = row(i, SB_COLS);
@@ -221,18 +227,16 @@ EXPORT(set_lora_text) void set_lora_text(int which) {
   if (which == 0) copy(l->rate, sizeof l->rate);
   if (which == 1) copy(l->sync, sizeof l->sync);
   if (which == 2) copy(l->marker, sizeof l->marker);
-  if (which == 3) copy(l->state, sizeof l->state);
 }
 
-EXPORT(set_airsea) void set_airsea(int n, int aircraft, int vessels) {
-  console.airsea.n = row(n, SB_TARGETS + 1);
-  console.airsea.aircraft = aircraft;
-  console.airsea.vessels = vessels;
+EXPORT(set_traffic) void set_traffic(int sea, int n, int messages) {
+  sb_traffic *t = sea ? &console.sea : &console.air;
+  t->n = row(n, SB_KINDS + 1);
+  t->messages = messages;
 }
-EXPORT(set_target) void set_target(int i, int x, int y, int sea) {
-  i = row(i, SB_TARGETS);
-  console.airsea.blip[i] = (hp_blip){(int8_t)x, (int8_t)y, sea ? HP_MARK_SQUARE : HP_MARK_DIAMOND, sea ? HP_B : HP_C};
-  copy(console.airsea.name[i], SB_NAME);
+EXPORT(set_kind) void set_kind(int sea, int i, int count) {
+  sb_traffic *t = sea ? &console.sea : &console.air;
+  i = row(i, SB_KINDS);
+  t->count[i] = count;
+  copy(t->name[i], SB_NAME);
 }
-EXPORT(set_target_count) void set_target_count(int i) { copy(console.airsea.count[row(i, SB_TARGETS)], SB_NAME); }
-EXPORT(turn_sweep) void turn_sweep(int angle) { console.airsea.sweep = angle & 255; }

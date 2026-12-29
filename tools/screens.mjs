@@ -1,6 +1,6 @@
 import { deflateSync } from "node:zlib";
 import { readFileSync, writeFileSync } from "node:fs";
-import { BANDS, Screen, THEMES } from "../esp_sideband/web/screen.js";
+import { PAGES, Screen, THEMES } from "../esp_sideband/web/screen.js";
 
 const table = Uint32Array.from({ length: 256 }, (_, n) => {
   for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
@@ -28,7 +28,7 @@ export function png(width, height, rgba) {
   return Buffer.concat([magic, chunk("IHDR", head), chunk("IDAT", deflateSync(rows, { level: 9 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
-export async function render(state, { band, width, height, zoom = 1, theme = "oled", menu = false, sweep = 40 }) {
+export async function render(state, { band, width, height, zoom = 1, theme = "oled", menu = false }) {
   const image = new Uint8Array(width * height * 4);
   const wasm = readFileSync(process.env.SIDEBAND_WASM || new URL("../esp_sideband/web/sideband.wasm", import.meta.url));
   const screen = await Screen.load(wasm, (x, y, w, h, colors) => {
@@ -36,9 +36,8 @@ export async function render(state, { band, width, height, zoom = 1, theme = "ol
   });
   screen.open(width, height, zoom, THEMES.indexOf(theme));
   screen.core.set_compare(1);
-  screen.core.set_band(BANDS.indexOf(band));
+  screen.core.set_page(PAGES.indexOf(band));
   screen.core.set_menu(menu ? 1 : 0);
-  screen.core.turn_sweep(sweep);
   screen.feed(state);
   screen.draw(0);
   return { image, screen };

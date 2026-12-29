@@ -28,6 +28,7 @@ class ConsoleTest(unittest.TestCase):
         self.assertEqual(learned[-1], 100)
         snap = st.snapshot()
         self.assertEqual(snap["csi_channel"], 6)
+        self.assertEqual(snap["quiet_ms"] is None, snap["latest"]["events"] == 0)
         self.assertIn("2437.000 MHz", tui.render_state(snap, band="csi"))
         self.assertTrue(snap["calibrated"])
 

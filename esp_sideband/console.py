@@ -143,6 +143,7 @@ class ConsoleState:
         self.rate_hz = 0.0
         self.csi_start = time.monotonic()
         self._last_motion = False
+        self._moved_ms = None
 
     def _log(self, band, freq, metric, tag):
         self.feed.appendleft(
@@ -333,10 +334,10 @@ class ConsoleState:
                     latest = res
                     if res["motion"] and not self._last_motion:
                         freq = 2484 if self.csi_channel == 14 else 2407 + self.csi_channel * 5
-                        self._log(
-                            "CSI", f"{freq}.000 MHz", f"DIST {res['score']:.3f}", f"EV#{res['events']:02d}"
-                        )
+                        self._log("CSI", f"{freq}.000 MHz", "MOVEMENT", f"#{res['events']:02d}")
                     self._last_motion = bool(res["motion"])
+                    if res["motion"]:
+                        self._moved_ms = res["ms"]
             self._notify_locked(force=False)
             return latest
 
@@ -384,23 +385,20 @@ class ConsoleState:
             for k, cnt in sorted(types.items()):
                 label = f"TC{k}" if mode == "adsb" else f"AIS-{k}"
                 kind = "air" if mode == "adsb" else "sea"
-                ang = hash((kind, label)) % 360
-                rng = 0.25 + ((hash((label, kind)) % 65) / 100.0)
-                targets = [t for t in targets if t.get("label") != label]
+                earlier = sum(int(t["detail"].split()[0]) for t in targets if t["label"] == label)
+                targets = [t for t in targets if t["label"] != label]
                 targets.append(
                     {
                         "kind": kind,
                         "label": label,
-                        "bearing_deg": ang,
-                        "range_norm": round(rng, 2),
-                        "detail": f"{int(cnt)} frames",
+                        "detail": f"{earlier + cnt} frames",
                     }
                 )
             self.airsea["targets"] = targets[-16:]
             self._log(
                 "AIR" if mode == "adsb" else "SEA",
                 "1090.000 MHz" if mode == "adsb" else "162.000 MHz",
-                f"+{accepted} FRM",
+                f"+{accepted} MESSAGES",
                 mode.upper(),
             )
             self._notify_locked(force=True)
@@ -433,6 +431,7 @@ class ConsoleState:
             "calibration_pct": self.detector.calibration_pct(),
             "threshold": round(self.detector.limit, 4) if self.detector.limit is not None else None,
             "latest": latest,
+            "quiet_ms": latest["ms"] - self._moved_ms if latest and self._moved_ms is not None else None,
             "scores": list(self.scores),
             "heatmap": list(self.heatmap),
             "cadence": cad,

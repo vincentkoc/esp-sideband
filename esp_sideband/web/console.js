@@ -1,17 +1,16 @@
-import { BANDS, EVENT, KEY, NEVER, Screen, THEMES } from "/screen.js";
+import { PAGES, EVENT, KEY, NEVER, Screen, THEMES } from "/screen.js";
 
 const canvas = document.querySelector("#screen");
 const spoken = document.querySelector("#spoken");
 const readout = document.querySelector("#readout");
 const pen = canvas.getContext("2d", { alpha: false });
 const params = new URLSearchParams(location.search);
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 const ui = await Screen.load(await (await fetch("/sideband.wasm")).arrayBuffer(), (x, y, w, h, colors) => pen.putImageData(new ImageData(colors, w, h), x, y));
 const { core } = ui;
 
 let theme = Math.max(0, THEMES.indexOf(params.get("theme")));
-let due = 0, asked = false, events = 0, live = false, read = 0;
+let due = 0, asked = false, events = 0, read = 0, tuning;
 
 function size() {
   const { innerWidth: w, innerHeight: h, devicePixelRatio: dots } = window;
@@ -52,8 +51,8 @@ function paint(next) {
   size();
 }
 
-const mark = () => send("mark", { label: `${BANDS[core.band()]}-mark` });
-const scan = () => ({ 24: () => send("sweep-24g"), su: () => send("scan-subg") })[BANDS[core.band()].slice(0, 2)]?.();
+const mark = () => send("mark", { label: core.page() ? `${PAGES[core.page()]}-mark` : "mark" });
+const scan = () => ({ 24: () => send("sweep-24g"), su: () => send("scan-subg") })[PAGES[core.page()].slice(0, 2)]?.();
 
 const outcomes = {
   [EVENT.MARK]: mark,
@@ -61,6 +60,13 @@ const outcomes = {
   [EVENT.SWEEP]: () => send("sweep-24g"),
   [EVENT.EXPORT]: save,
   [EVENT.THEME]: () => paint(core.theme()),
+  [EVENT.COMPARE]: () => send("sweep-24g", { active: true }),
+  [EVENT.TUNE]: () => {
+    clearTimeout(tuning);
+    tuning = setTimeout(() => send("channel", { channel: core.tune() }), 700);
+  },
+  [EVENT.PROBE]: () => send("probe"),
+  [EVENT.CLEAR]: () => send("clear-marks"),
 };
 
 function draw(now) {
@@ -79,18 +85,11 @@ function draw(now) {
 }
 
 function tick(now) {
-  if (live && BANDS[core.band()] === "airsea" && !core.menu() && !calm.matches && now - turned > 50) {
-    turned = now;
-    core.turn_sweep(Math.floor(now / 18));
-    due = 0;
-  }
   if (now >= due) draw(now);
   requestAnimationFrame(tick);
 }
-let turned = 0;
 
 function receive(state) {
-  live = Boolean(state.airsea?.frames);
   ui.feed(state);
   if ((state.latest?.events ?? 0) > events) beep(660, 50);
   events = state.latest?.events ?? 0;
@@ -121,7 +120,7 @@ canvas.addEventListener("pointerup", (e) => touch(e, false));
 canvas.addEventListener("pointercancel", (e) => touch(e, false));
 
 const pick = (i) => () => {
-  core.set_band(i);
+  core.set_page(i);
   core.set_menu(0);
   beep(520, 25);
 };
@@ -129,10 +128,11 @@ const menu = () => core.set_menu(core.menu() ? 0 : 1);
 const sideways = (by) => () => {
   if (core.editing()) core.key(by > 0 ? KEY.NEXT : KEY.PREV);
   else if (core.menu()) core.key(by > 0 ? KEY.NEXT : KEY.PREV);
-  else if (!core.move_cursor(by)) core.set_band((core.band() + by + BANDS.length) % BANDS.length);
+  else if (!core.move_cursor(by)) core.set_page((core.page() + by + PAGES.length) % PAGES.length);
 };
 const keys = {
-  ...Object.fromEntries(BANDS.map((_, i) => [String(i + 1), pick(i)])),
+  ...Object.fromEntries(PAGES.slice(1).map((_, i) => [String(i + 1), pick(i + 1)])),
+  h: pick(0),
   0: menu,
   escape: () => (core.editing() ? core.key(KEY.BACK) : menu()),
   r: scan,
@@ -158,7 +158,7 @@ addEventListener("keydown", (e) => {
 
 addEventListener("resize", size);
 core.set_compare(1);
-core.set_band(Math.max(0, BANDS.indexOf(params.get("band"))));
+core.set_page(Math.max(0, PAGES.indexOf(params.get("band"))));
 core.set_menu(params.get("menu") === "1" ? 1 : 0);
 size();
 requestAnimationFrame(tick);
