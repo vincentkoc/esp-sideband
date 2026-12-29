@@ -26,16 +26,24 @@ test-firmware:
 test-host:
 	$(PYTHON) -m unittest discover -s tests
 
-test: test-host test-ui test-firmware
+test: test-host test-ui test-c6 test-firmware
 
-.PHONY: ui test-ui screenshots
+.PHONY: ui test-ui c6-host test-c6 screenshots
 ui:
 	tools/build_ui.sh
 
 test-ui:
 	node --test tests/screen.test.mjs
 
-screenshots:
+C6_SOURCES := tests/c6_host.c firmware-c6-csi/main/motion.c firmware-c6-csi/main/view.c ui/sideband_ui.c
+c6-host:
+	kit=$$(tools/fetch_halfpane.sh) && $(CC) -std=c99 -O2 -Wall -Wextra -Werror -shared -fPIC -I$$kit \
+	  $(C6_SOURCES) $$kit/halfpane.c $$kit/halfpane_icons.c -lm -o build/c6_host.so
+
+test-c6: c6-host
+	$(PYTHON) -m unittest tests.c6_screen
+
+screenshots: c6-host
 	$(PYTHON) -m tools.screenshots docs/screens
 
 .PHONY: check-python dist

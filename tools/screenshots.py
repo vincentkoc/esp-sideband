@@ -1,6 +1,7 @@
 """Draw the console screenshots from synthetic signals. No radio is opened."""
 
 import argparse
+import ast
 import json
 import math
 import random
@@ -10,7 +11,11 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+from matplotlib.image import imsave
+
 from esp_sideband import console
+from tools.c6_board import Board, pixels
 
 ROOT = Path(__file__).resolve().parents[1]
 CLOCK = "14:07:21"
@@ -83,6 +88,35 @@ def state(packets=276):
         return made.snapshot()
 
 
+class Recorder:
+    def __init__(self):
+        self.packets = []
+
+    def push_csi_line(self, line):
+        fields = line.split(",", 14)
+        self.packets.append((int(fields[9]), ast.literal_eval(fields[14].strip().strip('"'))))
+
+
+def save_oled(frame, path, zoom=5, border=6):
+    lit = np.pad(np.array(pixels(frame), dtype=bool), border).repeat(zoom, 0).repeat(zoom, 1)
+    imsave(path, np.where(lit[..., None], (238, 246, 255), (8, 10, 12)).astype(np.uint8))
+
+
+def oled(out):
+    recorder, board, moments = (
+        Recorder(),
+        Board(),
+        {150: "oled-learning", 280: "oled-motion", 500: "oled-quiet"},
+    )
+    console.generate_demo_stream(recorder, Finished(501), 0)
+    for number, (ts, iq) in enumerate(recorder.packets):
+        board.feed(ts, iq)
+        if number % 4 == 0 or number in moments:
+            frame = board.draw(ts)
+        if number in moments:
+            save_oled(frame, out / f"{moments[number]}.png")
+
+
 SIZES = {"console": (1180, 680), "pocket": (480, 270), "phone": (375, 812)}
 SHOTS = (
     *(("console", page, "oled") for page in ("all", "csi", "24g", "subg", "airsea", "lora", "menu")),
@@ -120,6 +154,7 @@ def main():
     parser.add_argument("output", type=Path, nargs="?", default=ROOT / "build/screens")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
+    oled(args.output)
     with tempfile.NamedTemporaryFile("w", suffix=".json") as plan:
         json.dump(list(shots(args.output)), plan)
         plan.flush()
