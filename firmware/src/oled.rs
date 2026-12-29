@@ -25,21 +25,36 @@ pub struct Oled<W> {
 }
 
 impl<W: Wires> Oled<W> {
-    pub fn find(mut wires: W) -> Option<Self> {
-        wires.data(true);
-        wires.clock(true);
-        for _ in 0..8 {
-            wires.pause();
-        }
-        if !wires.data_is_high() || !wires.clock_is_high() {
-            return None;
-        }
+    pub fn find(wires: W) -> Option<Self> {
         let mut oled = Oled {
             wires,
-            answers: true,
+            answers: false,
         };
-        oled.send(COMMANDS, &START);
-        oled.answers.then_some(oled)
+        oled.set_up().then_some(oled)
+    }
+
+    pub fn set_up(&mut self) -> bool {
+        self.answers = self.free_wires();
+        self.send(COMMANDS, &START);
+        self.answers
+    }
+
+    fn free_wires(&mut self) -> bool {
+        self.wires.data(true);
+        self.wires.clock(true);
+        for _ in 0..8 {
+            self.wires.pause();
+        }
+        if !self.wires.clock_is_high() {
+            return false;
+        }
+        if !self.wires.data_is_high() {
+            for _ in 0..9 {
+                self.pulse(true);
+            }
+            self.stop();
+        }
+        self.wires.data_is_high()
     }
 
     pub fn turn_on(&mut self) {
@@ -60,6 +75,10 @@ impl<W: Wires> Oled<W> {
             .iter()
             .chain(bytes)
             .all(|&byte| self.byte(byte));
+        self.stop();
+    }
+
+    fn stop(&mut self) {
         self.wires.clock(false);
         self.wires.data(false);
         self.wires.pause();

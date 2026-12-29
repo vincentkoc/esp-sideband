@@ -71,13 +71,19 @@ impl<'a, W: Wires> Screen<'a, W> {
     }
 
     pub fn show(&mut self, doing: Doing, tally: Tally) -> Result<(), Error> {
-        if !self.ui.device().answers() {
-            return Ok(());
+        let lost = !self.ui.device().answers();
+        if lost {
+            if !self.ui.device().set_up() {
+                return Ok(());
+            }
+            self.ui.invalidate();
         }
         self.frames = self.frames.wrapping_add(1000);
-        self.ui
-            .frame(self.frames, |f| draw(f, doing, tally))
-            .map(|_| ())
+        self.ui.frame(self.frames, |f| draw(f, doing, tally))?;
+        if lost {
+            self.ui.device().turn_on();
+        }
+        Ok(())
     }
 }
 
