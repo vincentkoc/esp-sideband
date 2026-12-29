@@ -1,0 +1,20 @@
+dependencies:
+  idf:
+    source:
+      type: idf
+    version: 5.4.2
+  vincentkoc/halfpane:
+    component_hash: b5da8512557e7db45b1399fbadd61d095f5ab8e8a2031f46ed3f86132dbe0408
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.1.0
+direct_dependencies:
+- vincentkoc/halfpane
+manifest_hash: 9e66719930c862d5779b9c4df64542f0952153216e121d7b53de0ddc7761eae3
+target: esp32c6
+version: 2.0.0

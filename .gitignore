@@ -32,4 +32,5 @@ backups/
 *.sigmf-meta
 
 firmware-c6-csi/sdkconfig
+firmware-c6-csi/managed_components/
 firmware-c6-csi/sdkconfig.old

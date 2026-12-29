@@ -30,6 +30,7 @@ jobs:
           make test-ui
           OUT=build/fresh/sideband.wasm make ui
           SIDEBAND_WASM=build/fresh/sideband.wasm make test-ui
+          make test-c6
       - name: Exercise the installed wheel outside the checkout
         run: |
           python -m venv "$RUNNER_TEMP/installed"
@@ -42,3 +43,18 @@ jobs:
           installed/bin/esp-sideband adsb-iq demo.cap20 | grep '"crc": "ok"'
       - name: Test Rust and verify both Nordic images
         run: make toolchain test-firmware firmware firmware-lora
+  c6-firmware:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: espressif/idf:v5.4.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the ESP32-C6 image
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd firmware-c6-csi
+          idf.py set-target esp32c6
+          idf.py build

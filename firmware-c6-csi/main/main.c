@@ -14,27 +14,12 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "nvs_flash.h"
+#include "screen.h"
 
 #define XIAO_C6_RF_SW_EN_GPIO   GPIO_NUM_3
 #define XIAO_C6_RF_ANT_SEL_GPIO GPIO_NUM_14
-#define CSI_MAX_BYTES           512
 #define CSI_QUEUE_LEN           32
 #define DEFAULT_CHANNEL         11
-
-typedef struct {
-    uint32_t seq;
-    uint32_t timestamp;
-    uint8_t  mac[6];
-    int8_t   rssi;
-    uint8_t  rate;
-    int8_t   noise_floor;
-    uint8_t  channel;
-    uint16_t sig_len;
-    uint8_t  fmt;
-    uint16_t len;
-    uint8_t  first_word_invalid;
-    int8_t   buf[CSI_MAX_BYTES];
-} csi_item_t;
 
 static QueueHandle_t s_csi_queue = NULL;
 static volatile uint32_t s_seq = 0;
@@ -121,6 +106,7 @@ static void csi_printer_task(void *arg)
             fwrite(line, 1, (size_t)pos, stdout);
             fflush(stdout);
         }
+        screen_packet(&item);
     }
 }
 
@@ -135,6 +121,7 @@ void app_main(void)
 
     select_xiao_onboard_antenna();
 
+    bool has_screen = screen_start(s_channel);
     s_csi_queue = xQueueCreate(CSI_QUEUE_LEN, sizeof(csi_item_t));
     configASSERT(s_csi_queue != NULL);
     xTaskCreate(csi_printer_task, "csi_print", 6144, NULL, 5, NULL);
@@ -173,6 +160,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_wifi_set_csi(true));
 
     printf("ESP_SIDEBAND_C6_CSI_READY ch=%u\n", (unsigned)s_channel);
+    printf("SB/CSI SCREEN %s\n", has_screen ? "ON" : "NONE");
     fflush(stdout);
 
     char cmd[64];
@@ -185,6 +173,7 @@ void app_main(void)
             } else if (sscanf(cmd, "CH %d", &ch) == 1 && ch >= 1 && ch <= 13) {
                 if (esp_wifi_set_channel((uint8_t)ch, WIFI_SECOND_CHAN_NONE) == ESP_OK) {
                     s_channel = (uint8_t)ch;
+                    screen_tuned(s_channel);
                     printf("OK CH %d\n", ch);
                     fflush(stdout);
                 }
