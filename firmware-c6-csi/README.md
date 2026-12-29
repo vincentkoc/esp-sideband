@@ -22,9 +22,9 @@ the board streams CSI over USB as before.
 The board picks the busiest station it hears, then asks you to keep the room
 still for 10 seconds. After that it shows:
 
-- how each part of the Wi-Fi signal changes, newest on the right
-- how much the signal is moving. The middle line is the limit for this room
-- `QUIET` or `MOTION`, and the number of movements so far
+- `QUIET` or `MOTION` in letters you can read across the room
+- how much moved, second by second. The middle line is the limit for this room
+- how many movements it has seen, and how long ago the last one was
 
 If the station goes silent for 10 seconds, the board looks for another one. The
 display never shows a MAC address. It has no controls, so change the channel over
