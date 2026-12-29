@@ -24,11 +24,18 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install '.[dev]'
           make check-python test-host dist
+      - name: Test the shipped console screens and a fresh build of them
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq clang lld
+          make test-ui
+          OUT=build/fresh/sideband.wasm make ui
+          SIDEBAND_WASM=build/fresh/sideband.wasm make test-ui
       - name: Exercise the installed wheel outside the checkout
         run: |
           python -m venv "$RUNNER_TEMP/installed"
           "$RUNNER_TEMP/installed/bin/python" -m pip install dist/*.whl
           cd "$RUNNER_TEMP"
+          installed/bin/python -c 'from esp_sideband.console import PAGES, WEB; [(WEB / name).read_bytes() for name, _ in PAGES.values()]'
           installed/bin/esp-sideband capabilities
           installed/bin/esp-sideband csi-live --help
           installed/bin/esp-sideband adsb-demo demo.cap20

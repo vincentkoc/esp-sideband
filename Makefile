@@ -26,7 +26,17 @@ test-firmware:
 test-host:
 	$(PYTHON) -m unittest discover -s tests
 
-test: test-host test-firmware
+test: test-host test-ui test-firmware
+
+.PHONY: ui test-ui screenshots
+ui:
+	tools/build_ui.sh
+
+test-ui:
+	node --test tests/screen.test.mjs
+
+screenshots:
+	$(PYTHON) -m tools.screenshots docs/screens
 
 .PHONY: check-python dist
 check-python:
