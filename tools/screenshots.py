@@ -75,62 +75,44 @@ def state(packets=276):
         )
         for turn in range(24):
             made.update_subg(scan(rng, turn))
-        made.ingest_airsea(dict(mode="adsb", accepted=184, types={"4": 12, "11": 96, "19": 76}))
-        made.ingest_airsea(dict(mode="ais", accepted=41, types={"1": 28, "18": 13}))
-        for target, bearing, reach in zip(
-            made.airsea["targets"], (38, 112, 205, 290, 335), (0.5, 0.8, 0.6, 0.85, 0.4)
-        ):
-            target.update(bearing_deg=bearing, range_norm=reach)
+        made.ingest_airsea(dict(mode="adsb", accepted=184, types={"4": 12, "7": 9, "11": 96, "19": 67}))
+        made.ingest_airsea(dict(mode="ais", accepted=41, types={"1": 22, "4": 6, "18": 9, "24": 4}))
         clock.return_value = packets * 0.05
         console.generate_demo_stream(made, Finished(packets), 0)
         made.add_mark("doorway")
         return made.snapshot()
 
 
+SIZES = {"console": (1180, 680), "pocket": (480, 270), "phone": (375, 812)}
+SHOTS = (
+    *(("console", page, "oled") for page in ("all", "csi", "24g", "subg", "airsea", "lora", "menu")),
+    ("pocket", "all", "oled"),
+    ("pocket", "csi", "paper"),
+    ("pocket", "24g", "amber"),
+    ("pocket", "subg", "dmg"),
+    ("pocket", "airsea", "oled"),
+    ("pocket", "lora", "oled"),
+    ("pocket", "menu", "oled"),
+    ("phone", "all", "oled"),
+    ("phone", "csi", "oled"),
+)
+
+
 def shots(out):
     snap = state()
-    large = dict(state=snap, width=1180, height=680, zoom=2)
-    return [
-        dict(large, band="csi", out=str(out / "console-csi.png")),
-        dict(large, band="24g", out=str(out / "console-24g.png")),
-        dict(large, band="subg", out=str(out / "console-subg.png")),
-        dict(large, band="airsea", out=str(out / "console-airsea.png")),
-        dict(large, band="lora", out=str(out / "console-lora.png")),
-        dict(large, band="csi", menu=True, out=str(out / "console-menu.png")),
-        dict(
+    for size, page, theme in SHOTS:
+        width, height = SIZES[size]
+        menu = page == "menu"
+        yield dict(
             state=snap,
-            width=480,
-            height=270,
+            width=width,
+            height=height,
             zoom=2,
-            band="csi",
-            theme="paper",
-            out=str(out / "pocket-csi.png"),
-        ),
-        dict(
-            state=snap,
-            width=480,
-            height=270,
-            zoom=2,
-            band="24g",
-            theme="amber",
-            out=str(out / "pocket-24g.png"),
-        ),
-        dict(
-            state=snap,
-            width=480,
-            height=270,
-            zoom=2,
-            band="subg",
-            theme="dmg",
-            out=str(out / "pocket-subg.png"),
-        ),
-        dict(state=snap, width=480, height=270, zoom=2, band="airsea", out=str(out / "pocket-airsea.png")),
-        dict(state=snap, width=480, height=270, zoom=2, band="lora", out=str(out / "pocket-lora.png")),
-        dict(
-            state=snap, width=480, height=270, zoom=2, band="csi", menu=True, out=str(out / "pocket-menu.png")
-        ),
-        dict(state=snap, width=375, height=812, zoom=2, band="csi", out=str(out / "phone-csi.png")),
-    ]
+            band="csi" if menu else page,
+            menu=menu,
+            theme=theme,
+            out=str(out / f"{size}-{page}.png"),
+        )
 
 
 def main():
@@ -139,7 +121,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile("w", suffix=".json") as plan:
-        json.dump(shots(args.output), plan)
+        json.dump(list(shots(args.output)), plan)
         plan.flush()
         subprocess.run(["node", ROOT / "tools/screens.mjs", plan.name], check=True)
 

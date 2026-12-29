@@ -1,12 +1,25 @@
-export const BANDS = ["24g", "subg", "csi", "lora", "airsea"];
+export const PAGES = ["all", "24g", "subg", "csi", "lora", "airsea"];
 export const THEMES = ["oled", "amber", "flipper", "dmg", "paper"];
-export const EVENT = { MARK: 1, SCAN: 2, SWEEP: 3, EXPORT: 4, THEME: 5 };
+export const EVENT = { MARK: 1, SCAN: 2, SWEEP: 3, EXPORT: 4, THEME: 5, COMPARE: 6, TUNE: 7, PROBE: 8, CLEAR: 9 };
 export const KEY = { NEXT: 0, PREV: 1, OK: 2, BACK: 3 };
 export const NEVER = 0xffffffff;
 
 const UNKNOWN = -2147483648;
 const PHASE = { SEARCHING: 0, CALIBRATING: 1, WATCHING: 2 };
-const COLS = 96, SWEEPS = 36, STEPS = 128, TARGETS = 16, LINES = 4, DEVICES = 8;
+const COLS = 96, SWEEPS = 36, STEPS = 128, TARGETS = 16, LINES = 4, DEVICES = 8, PEAKS = 3, KINDS = 7;
+
+const AIRCRAFT = [[1, 4, "NAME"], [5, 8, "POSITION, GROUND"], [9, 18, "POSITION"], [19, 19, "SPEED"], [20, 22, "POSITION"], [28, 31, "STATUS"]];
+const SHIPS = [[1, 3, "POSITION, SHIP"], [4, 4, "SHORE STATION"], [9, 9, "RESCUE AIRCRAFT"], [10, 11, "TIME"], [18, 19, "POSITION, SMALL BOAT"], [22, 23, "CHANNEL CONTROL"], [24, 24, "NAME"], [27, 27, "POSITION, LONG RANGE"]];
+
+export function messageKinds(targets, kind) {
+  const counts = new Map();
+  for (const { label, detail } of targets.filter((t) => t.kind === kind)) {
+    const code = Number.parseInt(label.replace(/^\D+/, ""), 10);
+    const name = (kind === "air" ? AIRCRAFT : SHIPS).find(([from, to]) => code >= from && code <= to)?.[2] ?? "OTHER";
+    counts.set(name, (counts.get(name) ?? 0) + (Number.parseInt(detail, 10) || 0));
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, KINDS);
+}
 
 const scaled = (value, by) => (Number.isFinite(value) ? Math.round(value * by) : UNKNOWN);
 const plain = (value) => String(value ?? "").replace(/[–—·]/g, "-").replace(/[^\x20-\x7e]/g, "?");
@@ -58,7 +71,7 @@ export class Screen {
     const can = state.available_actions ?? [];
     const trigger = (name) => (!can.includes(name) ? 0 : state.busy_action === name ? 2 : 1);
     this.write((state.source ?? "").toUpperCase());
-    core.set_header(trigger("scan-subg"), trigger("sweep-24g"), state.marks?.length ?? 0);
+    core.set_header(trigger("scan-subg"), trigger("sweep-24g"), state.marks?.length ?? 0, can.includes("channel") ? 1 : 0);
     const lines = (state.feed ?? []).slice(0, LINES);
     if (!lines.length) core.set_line(0, 0);
     lines.forEach((e, i) => {
@@ -92,6 +105,9 @@ export class Screen {
     const top = scan?.top_peaks?.[0]?.mhz;
     this.core.set_subg(steps.length, scaled(scan?.band_median_dbm, 10), live ? 1 : 0, rows.length, Math.max(0, steps.findIndex((s) => s.mhz === top)));
     steps.forEach((s, i) => this.core.set_step(i, scaled(s.mhz, 1000), scaled(s.max, 10), scaled(s.median, 10)));
+    const peaks = (scan?.top_peaks ?? []).map((p) => steps.findIndex((s) => s.mhz === p.mhz)).filter((i) => i >= 0).slice(0, PEAKS);
+    this.core.set_peaks(peaks.length);
+    peaks.forEach((at, i) => this.core.set_peak(i, at));
     rows.forEach((row, sweep) => steps.forEach((_, i) => this.core.set_sweep(sweep, i, row[i] - (scan.band_median_dbm ?? -100))));
   }
 
@@ -112,6 +128,7 @@ export class Screen {
       scaled(state.cadence?.peak_hz, 100),
       state.latest?.motion ? 1 : 0,
       state.calibration_pct ?? 0,
+      state.quiet_ms ?? UNKNOWN,
     );
     core.set_csi_counts(heat.length, scores.length, marks.length);
     heat.forEach((row, col) => row.forEach((change, i) => core.set_cell(col, 31 - i, change)));
@@ -121,21 +138,20 @@ export class Screen {
 
   lora(radio) {
     this.core.set_lora(scaled(radio.freq_mhz ?? 915, 1000), radio.sf ?? 7, radio.bw_khz ?? 125, radio.matches ?? 0, radio.misses ?? 0, radio.timeouts ?? 0);
-    [radio.cr ?? "4/5", radio.sync_word ?? "0x1424", radio.marker ?? "SIDEBAND", radio.state ?? "IDLE"].forEach((word, i) => {
+    [radio.cr ?? "4/5", radio.sync_word ?? "0x1424", radio.marker ?? "SIDEBAND"].forEach((word, i) => {
       this.write(word);
       this.core.set_lora_text(i);
     });
   }
 
   airsea(feed) {
-    const targets = (feed.targets ?? []).slice(-TARGETS);
-    this.core.set_airsea(targets.length, feed.aircraft ?? 0, feed.vessels ?? 0);
-    targets.forEach((t, i) => {
-      const angle = ((t.bearing_deg ?? 0) * Math.PI) / 180, reach = 100 * Math.min(0.92, Math.max(0.12, t.range_norm ?? 0.5));
-      this.write(t.label);
-      this.core.set_target(i, Math.round(Math.sin(angle) * reach), Math.round(Math.cos(angle) * reach), t.kind === "sea" ? 1 : 0);
-      this.write(t.detail);
-      this.core.set_target_count(i);
+    ["air", "sea"].forEach((kind, sea) => {
+      const kinds = messageKinds(feed.targets ?? [], kind);
+      this.core.set_traffic(sea, kinds.length, (sea ? feed.vessels : feed.aircraft) ?? 0);
+      kinds.forEach(([name, count], i) => {
+        this.write(name);
+        this.core.set_kind(sea, i, count);
+      });
     });
   }
 

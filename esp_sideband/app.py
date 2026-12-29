@@ -43,7 +43,7 @@ def build_browser_command(url, pocket=False, browser=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--band", choices=("24g", "subg", "csi", "lora", "airsea"), default="24g")
+    ap.add_argument("--band", choices=("all", "24g", "subg", "csi", "lora", "airsea"), default="all")
     ap.add_argument("--theme", choices=("oled", "amber", "flipper", "dmg", "paper"), default="oled")
     ap.add_argument("--pocket", action="store_true", help="open compact 480x270 pocket-ratio window")
     ap.add_argument("--demo", action="store_true")
