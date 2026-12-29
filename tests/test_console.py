@@ -18,8 +18,14 @@ class ConsoleTest(unittest.TestCase):
         st = console.ConsoleState()
         with self.assertRaises(RuntimeError):
             st.set_csi_channel(6)
+        self.assertEqual(st.snapshot()["calibration_pct"], 0)
+        learned = []
         for i in range(1150):
             st.push_csi_line(packet(i))
+            learned.append(st.detector.calibration_pct())
+        self.assertEqual(learned, sorted(learned))
+        self.assertIn(50, learned)
+        self.assertEqual(learned[-1], 100)
         snap = st.snapshot()
         self.assertEqual(snap["csi_channel"], 6)
         self.assertIn("2437.000 MHz", tui.render_state(snap, band="csi"))
@@ -106,6 +112,16 @@ class ConsoleTest(unittest.TestCase):
             self.assertIn("/manifest.json", html)
             manifest = json.loads(urlopen(f"http://127.0.0.1:{port}/manifest.json").read().decode())
             self.assertEqual(manifest["display"], "standalone")
+            wasm = urlopen(f"http://127.0.0.1:{port}/sideband.wasm")
+            self.assertEqual(wasm.headers["Content-Type"], "application/wasm")
+            self.assertEqual(wasm.read(4), b"\0asm")
+            for name in ("console.js", "screen.js"):
+                script = urlopen(f"http://127.0.0.1:{port}/{name}")
+                self.assertEqual(script.headers.get_content_type(), "text/javascript")
+            for path in ("halfpane-licenses.txt", "../console.py", "%2e%2e/console.py"):
+                with self.subTest(path=path), self.assertRaises(HTTPError) as missing:
+                    urlopen(f"http://127.0.0.1:{port}/{path}")
+                self.assertEqual(missing.exception.code, 404)
             svg = urlopen(f"http://127.0.0.1:{port}/icon.svg").read().decode()
             self.assertIn("<svg", svg)
 

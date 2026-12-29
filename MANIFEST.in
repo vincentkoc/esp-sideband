@@ -1,4 +1,6 @@
 include Makefile requirements.txt
+recursive-include ui *.c *.h
+include tools/build_ui.sh tools/screens.mjs tools/screenshots.py tests/*.mjs
 include docs/*.md
 include host/usb_identity.c tools/check_image.py tools/build_lte.py tools/build_n38.py tools/build_nr_row12.py tools/make_lte_tdd.py tools/COPYING.lte
 include firmware/.cargo/config.toml firmware/Cargo.toml firmware/Cargo.lock firmware/build.rs firmware/memory.x

@@ -45,6 +45,9 @@ def parse(line):
     return (row[2].lower(), channel, fmt, size), ts, [x / norm for x in amps]
 
 
+CALIBRATION_US = 10_000_000
+
+
 class LinkFilter:
     """Select the highest-rate stable CSI link from a promiscuous stream without exposing MACs."""
 
@@ -126,7 +129,7 @@ class Detector:
             if self.start is None:
                 self.start = self.clock
             self.baseline.append(score)
-            if self.clock - self.start < 10_000_000 or len(self.baseline) < 50:
+            if self.clock - self.start < CALIBRATION_US or len(self.baseline) < 50:
                 return None
             center = statistics.median(self.baseline)
             mad = statistics.median(abs(x - center) for x in self.baseline)
@@ -154,6 +157,13 @@ class Detector:
         if len(self.trace) < 20000:
             self.trace.append((result['ms'], result['score'], result['motion']))
         return result
+
+    def calibration_pct(self):
+        if self.limit is not None:
+            return 100
+        if self.start is None:
+            return 0
+        return min(99, (self.clock - self.start) * 100 // CALIBRATION_US)
 
     def summary(self):
         if self.limit is None:

@@ -26,6 +26,9 @@ esp-sideband = "esp_sideband.__main__:main"
 [tool.setuptools.packages.find]
 include = ["esp_sideband*"]
 
+[tool.setuptools.package-data]
+esp_sideband = ["web/*"]
+
 [tool.ruff]
 line-length = 110
 
