@@ -11,9 +11,11 @@ requires-python = ">=3.12"
 dependencies = ["numpy>=2.0,<3", "matplotlib>=3.9,<4"]
 
 [project.optional-dependencies]
+lte = ["pycrate==0.7.11"]
+nr = ["pycrate==0.7.11"]
 usb = ["pyserial>=3.5,<4"]
 spi = ["spidev>=3.6,<4; sys_platform == 'linux'"]
-dev = ["build>=1.2,<2", "ruff==0.17.8"]
+dev = ["build>=1.2,<2", "pycrate==0.7.11", "ruff==0.17.8"]
 
 [project.urls]
 Repository = "https://github.com/vincentkoc/esp-sideband"

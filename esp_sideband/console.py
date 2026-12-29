@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import airsea, motion, probe, session
+from . import airsea, lte, motion, nr, probe, session
 
 ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -87,6 +87,8 @@ class ConsoleState:
         source_label="rx",
         actions=None,
         marks=None,
+        nr_summary=None,
+        lte_summary=None,
     ):
         session.build_bundle(energy_base, energy_active, subg_scan, airsea, marks)
         self.lock = threading.Lock()
@@ -122,6 +124,12 @@ class ConsoleState:
         self.subscribers = set()
         self._reset_csi()
         self._seed_feed()
+        if nr_summary is not None:
+            for event in reversed(nr.feed_events(nr_summary)):
+                self._log(*event)
+        if lte_summary is not None:
+            for event in reversed(lte.feed_events(lte_summary)):
+                self._log(*event)
 
     def _reset_csi(self):
         # The link key includes the channel. A retune invalidates both the lock and its baseline.
@@ -543,6 +551,9 @@ canvas{width:100%;height:100%;display:block;image-rendering:pixelated;cursor:cro
   .rows{min-height:15px;gap:0}
   .row{grid-template-columns:42px 76px 1fr;gap:5px;font-size:10px}
   .row:nth-child(n+2),.row .ts,.row .tag{display:none}
+  .row.replay{grid-template-columns:auto auto minmax(0,1fr) auto}
+  .row.replay .tag{display:block}
+  .row.replay span:nth-child(4){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .overlay{padding:6px 8px;gap:6px}
   .mgrid{grid-template-columns:1fr;gap:8px}
   .mitem{padding:4px 6px;font-size:10px;margin-bottom:3px}
@@ -814,7 +825,7 @@ function draw(st){
   fr.replaceChildren();
   if(!items.length)items=[{t:"--:--:--",band:"IDLE",freq:"--",metric:"NO EVENTS",tag:"RX"}];
   items.forEach(function(x){
-    var row=document.createElement("div");row.className="row";
+    var row=document.createElement("div");row.className=x.tag==="REPLAY"?"row replay":"row";
     [["ts",x.t],["b",x.band],["",x.freq],["",x.metric],["tag",x.tag]].forEach(function(cell){
       var span=document.createElement("span");span.className=cell[0];span.textContent=cell[1];row.appendChild(span);
     });
@@ -988,6 +999,8 @@ def main(argv=None):
     ap.add_argument("--channel", type=int, choices=range(1, 14), help="Wi-Fi channel 1..13 for --csi-port")
     ap.add_argument("--energy-json", type=Path, help="load baseline 2.4 GHz sweep JSON")
     ap.add_argument("--energy-active-json", type=Path, help="optional active A/B 2.4 GHz sweep JSON")
+    ap.add_argument("--lte-json", type=Path, help="show an lte-replay summary in the event feed")
+    ap.add_argument("--nr-json", type=Path, help="show an nr-replay summary in the event feed")
     ap.add_argument("--subg-json", type=Path, help="load CC1101 433 MHz band survey JSON")
     ap.add_argument("--bundle", type=Path, help="load multi-band session bundle JSON")
     ap.add_argument(
@@ -1050,6 +1063,8 @@ def _serve(ap, args, stack):
         energy_active=energy_act,
         subg_scan=subg_scan,
         airsea=bnd.get("airsea"),
+        lte_summary=json.loads(args.lte_json.read_text()) if args.lte_json else None,
+        nr_summary=json.loads(args.nr_json.read_text()) if args.nr_json else None,
         marks=bnd.get("marks"),
         source_label=label,
         actions=actions,
