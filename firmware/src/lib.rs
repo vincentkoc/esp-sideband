@@ -77,3 +77,7 @@ mod tests {
 
 #[cfg(any(feature = "sx1262", test))]
 pub mod lora;
+#[cfg(feature = "sx1262")]
+pub mod oled;
+#[cfg(feature = "sx1262")]
+pub mod screen;

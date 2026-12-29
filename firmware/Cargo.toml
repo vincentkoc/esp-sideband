@@ -5,7 +5,10 @@ edition = "2021"
 publish = false
 
 [features]
-sx1262 = ["dep:embedded-hal"]
+sx1262 = ["dep:embedded-hal", "dep:halfpane"]
+
+[dependencies]
+halfpane = { version = "0.1.0", optional = true }
 
 [target.'cfg(target_os = "none")'.dependencies]
 cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }

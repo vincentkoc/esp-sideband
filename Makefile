@@ -21,7 +21,7 @@ firmware:
 	cp $(IMAGE) build/firmware/esp-sideband-usb.elf
 
 test-firmware:
-	cd firmware && $(CARGO) test --locked --lib
+	cd firmware && $(CARGO) test --locked --lib --features sx1262
 
 test-host:
 	$(PYTHON) -m unittest discover -s tests
