@@ -9,7 +9,7 @@ import argparse
 import hashlib
 from pathlib import Path
 
-SOURCE_SHA256 = '24480fc6814dcddbccbdc56f2da6e5305087894d1c37ee640b6a1cf44f4f38de'
+SOURCE_SHA256 = 'ff004aa36440f872009d86a1218bd1663db6849630739ec43a0c16988d5b1f69'
 # TS 38.214 table 5.1.2.1.1-2: index 11 is mapping type A, S=1, L=13.
 # Both DMRS positions already use this entry in the pinned decoder's TA table.
 OLD = 'if d["time"] >= 5 or d["mcs"] >= len(MCS):'

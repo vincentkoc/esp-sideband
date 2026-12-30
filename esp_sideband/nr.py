@@ -10,7 +10,7 @@ import sys
 import zlib
 from collections import defaultdict
 
-REVISION = 'bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba'
+REVISION = '80c5b529b0a52c72a9b749146e37232a93584604'
 RECORD = struct.Struct('<cI')
 # Host timestamp, FSB1 magic, timing metadata, samples, LO, rate, format, gain/DC/clip, bytes.
 FRAME = struct.Struct('<8x4s28xHHBB10xI')
@@ -98,7 +98,7 @@ def _n38_raster(lo):
 def _row12_build(directory, stock):
     # Only pdsch.py differs. The other runtime files must match the trusted local build.
     directory = directory.resolve()
-    expected = '961e8f203b65f1566e257e9bb5a7bffc6f661f07cd63d9c3b626dcf5fd0cf6f1'
+    expected = 'cc49134df2d159d00b8e4e60a384b7a0d09f740dc4d11e9a749ced76c5a03faa'
     with (directory / 'pdsch.py').open('rb') as stream:
         if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
             raise ValueError('row 12 decoder digest mismatch')

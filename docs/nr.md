@@ -7,7 +7,7 @@ not a change to the Wi-Fi CSI or Nordic firmware. No radio is needed for the exa
 ## Prepare the external decoders once
 
 Activate the Python environment used to install ESP-Sideband. In a separate
-working directory, build [Keven Crick's Observatory](https://github.com/Keven-Crick/esp32-space-observatory/tree/bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba/decoders)
+working directory, build [Keven Crick's Observatory](https://github.com/Keven-Crick/esp32-space-observatory/tree/80c5b529b0a52c72a9b749146e37232a93584604/decoders)
 with Git, Make and GCC. On macOS set `CC` to the versioned Homebrew GCC executable
 (e.g. `export CC=gcc-15`), not Apple's `gcc` alias. NumPy is already an ESP-Sideband
 dependency. The GPL-3.0-only NR decoders and synthetic recording stay in that
@@ -17,7 +17,7 @@ Git HEAD for compatibility, not local changes or the compiled binaries.
 ```sh
 git clone https://github.com/Keven-Crick/esp32-space-observatory.git observatory
 OBS="$PWD/observatory"
-git -C "$OBS" checkout --detach bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba
+git -C "$OBS" checkout --detach 80c5b529b0a52c72a9b749146e37232a93584604
 make -C "$OBS/decoders" CC="${CC:-gcc}" nr_sync nr/polar_scl.so
 ```
 

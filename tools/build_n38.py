@@ -12,7 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-SOURCE_SHA256 = '1aebaeab018cc9008bcc2acfb2d7027f1acd6f034933dd2439b80390f0fd2044'
+SOURCE_SHA256 = '80ebe0136f4ffc46b484fb5cdba7173bfa7cd98ac2df85dc1b2a93aa9cbcdbda'
+SNAPSHOTS_SHA256 = '898e66cd7d9c97f708a49f82e1eb51cff09ad299dc8153340522411896638341'
 # TS 38.104 tables 5.4.3.1-1 and 5.4.3.3-1. Upstream 30 kHz assumes n41, M=3.
 OLD = 'for (int m = scs == 30 ? 3 : 1; m <= (scs == 30 ? 3 : 5); m += 2) {'
 NEW = '''for (int m = 1; m <= 5; m += 2) {
@@ -52,8 +53,11 @@ EDITS = (
 
 def build(observatory: Path, output: Path) -> str:
     source = (observatory / 'decoders' / 'nr_sync.c').read_bytes()
+    header = (observatory / 'decoders' / 'snapshots.h').read_bytes()
     if hashlib.sha256(source).hexdigest() != SOURCE_SHA256:
         raise ValueError('nr_sync.c: SHA-256 mismatch; see docs/nr.md')
+    if hashlib.sha256(header).hexdigest() != SNAPSHOTS_SHA256:
+        raise ValueError('snapshots.h: SHA-256 mismatch; see docs/nr.md')
     code = source.decode()
     for before, after in EDITS:
         if code.count(before) != 1:
@@ -61,6 +65,7 @@ def build(observatory: Path, output: Path) -> str:
         code = code.replace(before, after)
     output.mkdir(mode=0o700)
     name = 'nr_sync_n38'
+    (output / 'snapshots.h').write_bytes(header)
     (output / f'{name}.c').write_text('/* Sideband 2026-12-28: n38 30 kHz only. */\n' + code)
     (output / 'COPYING').write_bytes(Path(__file__).with_name('COPYING.lte').read_bytes())
     subprocess.run(
