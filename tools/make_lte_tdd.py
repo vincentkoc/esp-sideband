@@ -13,7 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-SOURCE_SHA256 = '48b912ac8161d58c11c408f6a16db6c0ce00f424826ade11ab00ff3351c94d9d'
+SOURCE_SHA256 = '6072e4ec069dac87acf6907d04de0fc1df60515923ef7767a92b161418a172cc'
 
 # TS 36.211/212. Limit the encoder to the schedule used here, with no uplink samples.
 EDITS = (

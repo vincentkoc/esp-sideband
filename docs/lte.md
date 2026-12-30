@@ -24,7 +24,7 @@ and a native C compiler (`cc`, or set `CC` to a compiler path):
 ```sh
 mkdir -p build
 git clone --no-checkout https://github.com/Keven-Crick/esp32-space-observatory.git build/observatory
-git -C build/observatory checkout --detach bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba
+git -C build/observatory checkout --detach 80c5b529b0a52c72a9b749146e37232a93584604
 EXPECTED_SHA256=$(python3 tools/build_lte.py build/observatory build/lte) || exit 1
 DECODER="$PWD/build/lte/tower_sib1"
 printf '%s  %s\n' "$EXPECTED_SHA256" "$DECODER"
@@ -35,7 +35,7 @@ files by SHA-256, writes modified source, license and executable to a **new**
 directory and prints only the executable digest to stdout. Build on the replay
 machine: CPU and toolchain can change the binary. No decoder is bundled in the
 wheel. The recipe and external decoder are GPL-3.0-only (see `tools/COPYING.lte`),
-based on Keven Crick’s [terrestrial decoder](https://github.com/Keven-Crick/esp32-space-observatory/tree/bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba/decoders).
+based on Keven Crick’s [terrestrial decoder](https://github.com/Keven-Crick/esp32-space-observatory/tree/80c5b529b0a52c72a9b749146e37232a93584604/decoders).
 Only `tower_sib1.c` and `ltedec.c` are used. The upstream tree stays untouched.
 
 ## Reproduce a positive decode without hardware

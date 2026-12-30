@@ -29,9 +29,13 @@ class DecoderBuild(unittest.TestCase):
         self.assertFalse(self.output.exists())
 
     def test_reject_missing_or_ambiguous_edits(self):
-        for count in (0, 2):
-            with self.subTest(count=count), self.assertRaisesRegex(ValueError, 'exactly one'):
-                build_lte.adapt(build_lte.EDITS[0][0] * count)
+        for edits in (build_lte.EDITS, build_lte.HEADER_EDITS):
+            for count in (0, 2):
+                with (
+                    self.subTest(edit=edits[0][0], count=count),
+                    self.assertRaisesRegex(ValueError, 'exactly one'),
+                ):
+                    build_lte.adapt(edits[0][0] * count, edits)
 
     @unittest.skipUnless(os.getenv('SIDEBAND_OBSERVATORY'), 'requires pinned Observatory and C compiler')
     def test_public_fdd_control(self):

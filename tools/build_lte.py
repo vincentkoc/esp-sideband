@@ -14,27 +14,31 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Keven-Crick/esp32-space-observatory bd1f9871c1e4f23151cc8d7ccdb3da90beadf0ba
+# Keven-Crick/esp32-space-observatory v1.6.10 (80c5b529b0a52c72a9b749146e37232a93584604)
 SOURCES = {
-    'tower_sib1.c': '94134c16e594b981c008c09d558fa13eee028bbd0b0b88948a59c198287940fa',
-    'ltedec.c': '6897c5d3c59dc7b6e5dea9a052286b0b88fda0e910ea931a410101390a9c76c4',
+    'tower_sib1.c': 'e821ba32a4da13d9cdc945f61d37ae4ad27ee70c32b95b2951ce97f0da89f71a',
+    'ltedec.c': '44b59d967ed025ba0469e3effde34f7314ac56fd0f2bcdf66b709cfe4ac15889',
+    'ltedec.h': '8848328a021e3fe2021edc126b00d304316169b1601b9f747b2f202b58387864',
+    'lte_cells.h': '4161f3b3ec4bb41fd56b36f76ba17391dc5144d4a3cab495d572ec335974bba5',
+    'snapshots.h': '898e66cd7d9c97f708a49f82e1eb51cff09ad299dc8153340522411896638341',
 }
 
 # Match small expressions, not whole minified C lines. Preserve FDD for the upstream control.
 EDITS = (
-    ('static int S, gain;', 'static int S, gain, tdd, wide;'),
-    ('load(v[1], lo);', 'tdd = env("TDD", 0) == 1; load(v[1], lo);'),
-    # TS 36.211: PSS in symbol 2 of SF1/6, SSS in the last symbol of SF0/5.
-    ('a - OFF(6) + OFF(5)', 'a - (tdd ? 500.0 + OFF(2) - OFF(6) : OFF(6) - OFF(5))'),
-    ('ph - OFF(6) + (hf', 'ph - (tdd ? 1000.0 + OFF(2) : OFF(6)) + (hf'),
+    ('static int nout, attempts;', 'static int nout, attempts, wide;'),
+    ('load(v[1], C.lo);', 'tdd = getenv("TDD") && atoi(getenv("TDD")) == 1; load(v[1], C.lo);'),
     ('if ((s == 5 || s == 6) && k >=', 'if ((tdd ? s == 13 : (s == 5 || s == 6)) && k >='),
     # SF5 only, PHICH multiplier m_i = 0; not a search over all TDD configurations.
     ('const int g = (NG[', 'const int g = tdd ? 0 : (NG['),
     # Type 2 localized grants need not start at a resource block group boundary.
-    # Keep upstream lengths: <= 3 per start for 50 RB, <= 2 for 75/100 RB (MAXO=300).
-    # Try aligned grants first for weak signals. Only expand after all four channel
-    # estimates miss. Reset per cell and never expand the FDD control.
-    ('for (int s = 0; s < rb; s += P)', 'for (int s = 0; s < rb; s += (wide ? 1 : P))'),
+    # Aligned pass uses upstream lengths 2..9 (PR #15). Unaligned TDD fallback steps
+    # lengths by P (3/6/9 for 50 RB, 4/8 for 75/100 RB) to stay within MAXO=300.
+    # Reset per cell and never expand the FDD control.
+    (
+        'for (int s = 0; s < rb; s += P) for (int q = 2; q <= 9 && s + q <= rb && nal < MAXO; q++)',
+        'for (int s = 0; s < rb; s += (wide ? 1 : P)) '
+        'for (int q = (wide ? P : 2); q <= 9 && s + q <= rb && nal < MAXO; q += (wide ? P : 1))',
+    ),
     (
         'for (int k = 0; k < 4 && !hit; k++) { channel(MEM[k]);',
         'for (int pass = 0; pass <= tdd && !hit; pass++) '
@@ -48,9 +52,16 @@ EDITS = (
     ),
 )
 
+HEADER_EDITS = (
+    # TS 36.211: PSS in symbol 2 of SF1/6, SSS in the last symbol of SF0/5.
+    ('static int S, gain;', 'static int S, gain, tdd;'),
+    ('a - OFF(6) + OFF(5)', 'a - (tdd ? 500.0 + OFF(2) - OFF(6) : OFF(6) - OFF(5))'),
+    ('ph - OFF(6) + (hf', 'ph - (tdd ? 1000.0 + OFF(2) : OFF(6)) + (hf'),
+)
 
-def adapt(text: str) -> str:
-    for old, new in EDITS:
+
+def adapt(text: str, edits=EDITS) -> str:
+    for old, new in edits:
         if text.count(old) != 1:
             raise ValueError(f'expected exactly one source match for {old!r}')
         text = text.replace(old, new)
@@ -64,6 +75,7 @@ def build(observatory: Path, output: Path) -> str:
         if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f'{name}: SHA-256 mismatch; use the revision in docs/lte.md')
         sources[name] = data
+    sources['lte_cells.h'] = adapt(sources['lte_cells.h'].decode(), HEADER_EDITS).encode()
     sources['tower_sib1.c'] = adapt(sources['tower_sib1.c'].decode()).encode()
     output.mkdir(mode=0o700)
     for name, data in sources.items():
@@ -79,7 +91,7 @@ def build(observatory: Path, output: Path) -> str:
             '-ffast-math',
             '-o',
             'tower_sib1',
-            *SOURCES,
+            *(name for name in SOURCES if name.endswith('.c')),
             '-lm',
         ],
         cwd=output,
