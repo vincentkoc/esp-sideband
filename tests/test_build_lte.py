@@ -53,6 +53,9 @@ class DecoderBuild(unittest.TestCase):
                 )
                 decoded = [c['plmns'] for c in json.loads(result)['cells'] if c.get('raw_hex')]
                 self.assertEqual(decoded, [] if mode else [['001-01']])
+        summary = lte.replay(obs / 'samples/lte_2140.bin', decoder, digest, 2.5, mode='fdd')
+        self.assertEqual(summary['mode'], 'lte-fdd')
+        self.assertEqual(summary['networks'], [{'plmn': '001-01', 'band': 4}])
 
     def test_reject_modified_generator_or_existing_capture(self):
         with self.assertRaisesRegex(ValueError, 'SHA-256'):

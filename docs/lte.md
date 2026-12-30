@@ -101,3 +101,6 @@ confirmed SIB1, not an empty band. Invalid input or a malformed result fails
 with exit status 2. The summary retains snapshot count, ppm and unique network
 code/band pairs, not cell identifiers, tracking areas, raw bytes or timestamps.
 Treat even the summary as private: network codes identify countries and operators.
+
+Pass `--mode fdd` to replay public FDD broadcasts (bands `1–32` and `65–88`) using the same
+`tower_sib1` build with `TDD=0`. The default remains `--mode tdd`.

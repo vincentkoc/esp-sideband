@@ -96,3 +96,17 @@ class LTEReplay(unittest.TestCase):
         for plmn, band in [('001-01', True), ('001-01', 1), ('inject', 40), ('001-01\n', 40)]:
             with self.assertRaises(ValueError):
                 console.ConsoleState(lte_summary=dict(mode='lte-tdd', networks=[dict(plmn=plmn, band=band)]))
+
+    def test_fdd_mode_uses_tdd0_and_rejects_tdd_sib1_or_bands(self):
+        with self.assertRaisesRegex(ValueError, 'invalid or incomplete FDD SIB1'):
+            lte._parse(SIB, mode='fdd')
+        for bad_mode in ('nr', ''):
+            with self.assertRaises(ValueError):
+                lte.replay(self.path, self.binary, self.sha, 0, mode=bad_mode)
+        for plmn, band in [('001-01', 40), ('001-01', 0), ('001-01', 89)]:
+            with self.assertRaises(ValueError):
+                console.ConsoleState(lte_summary=dict(mode='lte-fdd', networks=[dict(plmn=plmn, band=band)]))
+        event = console.ConsoleState(
+            lte_summary=dict(mode='lte-fdd', networks=[dict(plmn='001-01', band=1)])
+        ).snapshot()['feed'][0]
+        self.assertEqual((event['band'], event['freq'], event['tag']), ('LTE FDD', 'Band 1', 'REPLAY'))
